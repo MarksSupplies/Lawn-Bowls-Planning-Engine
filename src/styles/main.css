@@ -1,0 +1,63 @@
+@import "tailwindcss";
+@import "@phosphor-icons/web/regular";
+@import "@phosphor-icons/web/bold";
+@import "@phosphor-icons/web/duotone";
+
+@theme {
+  --color-bowls-700: #15803d;
+  --color-bowls-800: #166534;
+  --color-bowls-900: #14532d;
+}
+
+@layer base {
+  body {
+    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: #f8fafc;
+  }
+
+  button,
+  input,
+  select,
+  label {
+    touch-action: manipulation;
+  }
+}
+
+.safe-top-bar {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom-bar {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+}
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+
+  #scheduleSection,
+  #scheduleSection * {
+    visibility: visible;
+  }
+
+  #scheduleSection {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+  }
+
+  .no-print,
+  #bracketTopScrollbar,
+  #bracketMiddleScrollbar {
+    display: none !important;
+  }
+
+  #bracketTreeContent,
+  .overflow-x-auto {
+    overflow: visible !important;
+  }
+}
