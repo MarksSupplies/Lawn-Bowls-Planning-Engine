@@ -1,7 +1,10 @@
 import { platformAdapters } from '../platform/adapters.js';
 
-export const STORAGE_KEY = 'lawn_bowls_app_full_state_v194';
-const LEGACY_STORAGE_KEY = 'lawn_bowls_app_full_state_v193';
+export const STORAGE_KEY = 'lawn_bowls_app_full_state_v195';
+const LEGACY_STORAGE_KEYS = [
+  'lawn_bowls_app_full_state_v194',
+  'lawn_bowls_app_full_state_v193'
+];
 
 export const FORMAT_SPECS = {
   singles: { name: 'Singles (1v1)', targetTeamSize: 1, bowlsPerPlayer: 4 },
@@ -179,7 +182,7 @@ let pendingSaveChain = Promise.resolve(true);
 
 export function buildTournamentSnapshotPayload() {
   return {
-    version: 194,
+    version: 195,
     timestamp: new Date().toISOString(),
     state: state,
     priorityGreens: priorityGreens,
@@ -208,7 +211,10 @@ export async function loadTournamentSnapshot() {
   try {
     let raw = await platformAdapters.storage.getItemAsync(STORAGE_KEY);
     if (!raw) {
-      raw = await platformAdapters.storage.getItemAsync(LEGACY_STORAGE_KEY);
+      for (const legacyKey of LEGACY_STORAGE_KEYS) {
+        raw = await platformAdapters.storage.getItemAsync(legacyKey);
+        if (raw) break;
+      }
     }
     if (!raw) return null;
     return JSON.parse(raw);

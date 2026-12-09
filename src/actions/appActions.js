@@ -31,7 +31,10 @@ import {
 import {
   showImportStatus,
   checkSectionPlayTieBreakWarning,
-  showSectionSizeWarningModal
+  showSectionSizeWarningModal,
+  closeSectionSizeWarningModal,
+  closeSkipsMismatchModal,
+  clearTieBreakWarningBanner
 } from "../ui/modals.js";
 import {
   renderTieBreakPriorityMenu,
@@ -202,6 +205,10 @@ export const appStateActions = {
   },
   setTournamentFormat(fmt) {
     state.selectedTournamentFormat = fmt;
+    if (fmt !== 'sectionKnockout') {
+      closeSectionSizeWarningModal();
+      clearTieBreakWarningBanner();
+    }
     saveAppStateToLocalStorage();
     updateUI();
   },
@@ -235,6 +242,8 @@ export const appStateActions = {
     const parsedSize = parseInt(sizeVal, 10);
     if (!isNaN(parsedSize) && parsedSize >= 6) {
       showSectionSizeWarningModal();
+    } else {
+      closeSectionSizeWarningModal();
     }
     saveAppStateToLocalStorage();
     updateUI();
@@ -295,6 +304,9 @@ export const appStateActions = {
   },
   resetAll() {
     resetStoreToDefaults();
+    closeSkipsMismatchModal();
+    closeSectionSizeWarningModal();
+    clearTieBreakWarningBanner();
     syncFormInputsFromState();
 
     renderPriorityGreensTable();
@@ -468,7 +480,7 @@ export async function exportFullTournamentJSON() {
     const normalized = normalizeLoadedState(rawSnapshot);
     const payload = {
       appName: 'Lawn Bowls Tournament Planner Engine',
-      version: 194,
+      version: 195,
       exportDate: new Date().toISOString(),
       state: normalized ? normalized.state : state,
       priorityGreens: normalized ? normalized.priorityGreens : priorityGreens,
@@ -509,6 +521,9 @@ export function applyImportedTournamentData(parsed, fileInputEl = null) {
     const normalized = normalizeLoadedState(parsed);
     if (normalized) {
       applyNormalizedStoreSnapshot(normalized);
+      closeSkipsMismatchModal();
+      closeSectionSizeWarningModal();
+      clearTieBreakWarningBanner();
       setLastDismissedTieBreakSignature('');
       setActiveTieBreakSignature('');
       syncFormInputsFromState();

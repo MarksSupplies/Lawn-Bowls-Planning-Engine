@@ -34,7 +34,7 @@
           <div class="flex items-center space-x-2">
             <h1 class="text-xl font-extrabold tracking-tight">Lawn Bowls Tournament Engine</h1>
             <span class="bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-bold px-2 py-0.5 rounded-md tracking-wide uppercase">
-              V194
+              V195
             </span>
           </div>
           <p class="text-xs text-emerald-200/80">Equal Team Bowls &amp; Capped Bowler Engine (Max 4 Bowls/Player)</p>
@@ -109,18 +109,24 @@
           </div>
         </div>
 
-        <!-- Inline Insufficient Rinks Warning Beside Total Bowlers -->
-        <div id="insufficientRinksInlineWarning" class="hidden md:col-span-2 flex items-center space-x-2.5 px-3.5 py-2.5 rounded-xl bg-orange-50/90 border border-orange-200 text-orange-700">
-          <i class="ph-bold ph-warning text-base text-orange-600 flex-shrink-0"></i>
-          <p id="insufficientRinksMessage" class="text-xs font-semibold leading-snug">
-            There are insufficient rinks available for all matches in a round. Extra rounds or sit-out byes have been scheduled to fit available rinks.
-          </p>
-        </div>
+        <!-- Inline Warnings Column Beside Total Bowlers -->
+        <div id="inlineWarningsColumn" class="hidden md:col-span-2 space-y-2">
+          <!-- Inline Insufficient Rinks Warning Beside Total Bowlers -->
+          <div id="insufficientRinksInlineWarning" class="hidden flex items-center space-x-2.5 px-3.5 py-2.5 rounded-xl bg-orange-50/90 border border-orange-200 text-orange-700">
+            <i class="ph-bold ph-warning text-base text-orange-600 flex-shrink-0"></i>
+            <p id="insufficientRinksMessage" class="text-xs font-semibold leading-snug">
+              There are insufficient rinks available for all matches in a round. Extra rounds or sit-out byes have been scheduled to fit available rinks.
+            </p>
+          </div>
 
-        <!-- Inline Tournament Resolution Warning Beside Total Bowlers -->
-        <div id="tournamentRuleInlineWarning" class="hidden md:col-span-2 flex items-center space-x-2.5 px-3.5 py-2.5 rounded-xl bg-rose-50/95 border border-rose-200 text-rose-800">
-          <i class="ph-bold ph-warning text-base text-rose-600 flex-shrink-0"></i>
-          <p id="tournamentRuleInlineMessage" class="text-xs font-semibold leading-snug"></p>
+          <!-- Inline Tournament Resolution Warning Beside Total Bowlers -->
+          <div id="tournamentRuleInlineWarning" class="hidden flex items-center space-x-2.5 px-3.5 py-2.5 rounded-xl bg-rose-50/95 border border-rose-200 text-rose-800">
+            <i class="ph-bold ph-warning text-base text-rose-600 flex-shrink-0"></i>
+            <p id="tournamentRuleInlineMessage" class="text-xs font-semibold leading-snug flex-1"></p>
+          </div>
+
+          <!-- Dynamic Inline Red Banners (Replaces Popup Modals) -->
+          <div id="inlineAlertsStack" class="hidden space-y-2"></div>
         </div>
       </div>
 
@@ -704,93 +710,9 @@
   <!-- Footer -->
   <footer class="bg-white border-t border-slate-200 py-4 mt-8 safe-bottom-bar">
     <div class="max-w-6xl mx-auto px-4 text-center text-xs text-slate-500">
-      Lawn Bowls Tournament Planner Engine &bull; Version V194 &bull; Auto-Save &amp; Preset File Engine Active
+      Lawn Bowls Tournament Planner Engine &bull; Version V195 &bull; Auto-Save &amp; Preset File Engine Active
     </div>
   </footer>
-
-  <!-- Warning Alert Modal -->
-  <div id="skipsMismatchModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-    <div class="bg-white rounded-2xl border border-orange-200 shadow-2xl max-w-md w-full p-5 space-y-4">
-      <div class="flex items-start space-x-3">
-        <div class="w-10 h-10 rounded-xl bg-orange-100 border border-orange-200 flex items-center justify-center text-orange-600 flex-shrink-0">
-          <i class="ph-bold ph-warning text-xl"></i>
-        </div>
-        <div class="flex-1">
-          <h3 class="text-base font-bold text-slate-900">Bowlers Roster Warning</h3>
-          <p class="text-xs font-semibold text-orange-600 mt-2 leading-relaxed">
-            The Total Bowler count is not equal to the skips within the Roster at the bottom of this page, this is a warning only, adding names to the roster does not affect the functionality of this app as long as the bowlers know what team they are in, such as Team A or Team B etc.
-          </p>
-        </div>
-      </div>
-      <div class="flex justify-end pt-2 border-t border-slate-100">
-        <button type="button" onclick="closeSkipsMismatchModal()" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition">
-          Dismiss
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Section Size Warning Alert Modal -->
-  <div id="sectionSizeWarningModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-    <div class="bg-white rounded-2xl border border-orange-200 shadow-2xl max-w-md w-full p-5 space-y-4">
-      <div class="flex items-start space-x-3">
-        <div class="w-10 h-10 rounded-xl bg-orange-100 border border-orange-200 flex items-center justify-center text-orange-600 flex-shrink-0">
-          <i class="ph-bold ph-warning text-xl"></i>
-        </div>
-        <div class="flex-1">
-          <h3 class="text-base font-bold text-slate-900">Section Size Warning</h3>
-          <p class="text-xs font-semibold text-orange-600 mt-2 leading-relaxed">
-            Sections larger than 5 will be difficult to finish in 1 day unless the ends are reduced or a timer is used.
-          </p>
-        </div>
-      </div>
-      <div class="flex justify-end pt-2 border-t border-slate-100">
-        <button type="button" onclick="closeSectionSizeWarningModal()" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition">
-          Dismiss
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Rule / Tournament Resolution Warning Alert Modal -->
-  <div id="tournamentRuleWarningModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-    <div class="bg-white rounded-2xl border border-rose-200 shadow-2xl max-w-md w-full p-5 space-y-4">
-      <div class="flex items-start space-x-3">
-        <div class="w-10 h-10 rounded-xl bg-rose-100 border border-rose-200 flex items-center justify-center text-rose-600 flex-shrink-0">
-          <i class="ph-bold ph-warning text-xl"></i>
-        </div>
-        <div class="flex-1">
-          <h3 class="text-base font-extrabold text-rose-700 uppercase tracking-wide">WARNING</h3>
-          <p id="tournamentRuleWarningMessage" class="text-xs font-semibold text-slate-800 mt-2 leading-relaxed"></p>
-        </div>
-      </div>
-      <div class="flex justify-end pt-2 border-t border-slate-100">
-        <button type="button" onclick="dismissTournamentRuleWarningModal()" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition">
-          Dismiss
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Tie Break End Warning Alert Modal -->
-  <div id="tieBreakEndModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-    <div class="bg-white rounded-2xl border border-orange-200 shadow-2xl max-w-md w-full p-5 space-y-4">
-      <div class="flex items-start space-x-3">
-        <div class="w-10 h-10 rounded-xl bg-orange-100 border border-orange-200 flex items-center justify-center text-orange-600 flex-shrink-0">
-          <i class="ph-bold ph-warning text-xl"></i>
-        </div>
-        <div class="flex-1">
-          <h3 class="text-base font-bold text-slate-900">A 1 END TIE BREAK is NEEDED</h3>
-          <div id="tieBreakEndModalMessages" class="space-y-2 mt-2"></div>
-        </div>
-      </div>
-      <div class="flex justify-end pt-2 border-t border-slate-100">
-        <button type="button" onclick="openTieBreakResultsFromModal()" class="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs rounded-xl shadow-xs transition">
-          View Tie Break Results
-        </button>
-      </div>
-    </div>
-  </div>
 
   <!-- Application Logic -->
   <script type="module" src="/src/main.js"></script>

@@ -577,7 +577,7 @@ export function evaluateTournamentSetupRules() {
 
   return {
     ok: false,
-    warningText: 'Insufficient teams to create this type of  tournament.',
+    warningText: 'Insufficient teams to create this type of tournament.',
     resolvedFormatKey: manualKey,
     solution: null
   };

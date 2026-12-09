@@ -44,7 +44,8 @@ import {
   renderUnresolvedDrawState,
   checkSectionPlayTieBreakWarning,
   checkBowlersSkipsMismatch,
-  checkInsufficientRinksWarning
+  checkInsufficientRinksWarning,
+  clearTieBreakWarningBanner
 } from "./modals.js";
 import { addPriorityGreenRow } from "../actions/appActions.js";
 
@@ -2540,7 +2541,6 @@ export function updateUI() {
   if (state.selectedTournamentFormat === 'sectionKnockout') {
     checkSectionPlayTieBreakWarning();
   } else {
-    const tbModal = document.getElementById('tieBreakEndModal');
-    if (tbModal) tbModal.classList.add('hidden');
+    clearTieBreakWarningBanner();
   }
 }
