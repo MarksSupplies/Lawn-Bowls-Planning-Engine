@@ -11,6 +11,7 @@ const HOST = '0.0.0.0';
 
 const distDir = path.join(__dirname, 'dist');
 
+app.use('/Lawn-Bowls-Planning-Engine', express.static(distDir, { extensions: ['html'] }));
 app.use(express.static(distDir, { extensions: ['html'] }));
 
 app.get('*', (_req, res) => {
