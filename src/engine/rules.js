@@ -103,20 +103,23 @@ export function isRoundRobinOptimizeBestFitSelected() {
   );
 }
 
-export function getMaxTeamBowlersCap() {
-  return state.balancingMode === 'optimizeTeamNumbers' ? 5 : 4;
+export function getMaxTeamBowlersCap(balancingModeOverride = null) {
+  const effectiveMode = balancingModeOverride || (state.selectedTournamentFormat === 'sectionKnockout' ? 'byes' : state.balancingMode);
+  return effectiveMode === 'optimizeTeamNumbers' ? 5 : 4;
 }
 
-export function isTeamBowlAndBowlerValid(formatKey, playerCount) {
+export function isTeamBowlAndBowlerValid(formatKey, playerCount, balancingModeOverride = null) {
   const spec = FORMAT_SPECS[formatKey];
   if (!spec) return false;
   if (!Number.isInteger(playerCount) || playerCount < 1) return false;
 
-  const maxBowlersAllowed = getMaxTeamBowlersCap();
+  const effectiveMode = balancingModeOverride || (state.selectedTournamentFormat === 'sectionKnockout' ? 'byes' : state.balancingMode);
+  const maxBowlersAllowed = getMaxTeamBowlersCap(effectiveMode);
 
   if (playerCount > maxBowlersAllowed) return false;
+  if (playerCount === 5 && effectiveMode !== 'optimizeTeamNumbers') return false;
+  if (Math.abs(playerCount - spec.targetTeamSize) > 1) return false;
   if (formatKey === 'singles' && playerCount !== 1) return false;
-  if (formatKey === 'fours' && playerCount > maxBowlersAllowed) return false;
 
   const totalTeamBowls = spec.targetTeamSize * spec.bowlsPerPlayer;
   const dist = calculateEqualTeamBowlDistribution(spec.targetTeamSize, spec.bowlsPerPlayer, playerCount);
@@ -140,7 +143,7 @@ export function solveTeamRosterForFormatAndMode(formatKey, totalBowlers, balanci
   const isSectionKnockout = (tournamentFormat === 'sectionKnockout');
   const effectiveMode = isSectionKnockout ? 'byes' : balancingMode;
 
-  if (!isTeamBowlAndBowlerValid(formatKey, targetSize)) {
+  if (!isTeamBowlAndBowlerValid(formatKey, targetSize, effectiveMode)) {
     return null;
   }
 
@@ -154,7 +157,7 @@ export function solveTeamRosterForFormatAndMode(formatKey, totalBowlers, balanci
     if (sumBowlers !== totalBowlers) return;
 
     for (const c of activeCounts) {
-      if (!isTeamBowlAndBowlerValid(formatKey, c)) return;
+      if (!isTeamBowlAndBowlerValid(formatKey, c, effectiveMode)) return;
     }
 
     const totalSlots = activeCount + byeTeamsCount;
@@ -164,6 +167,7 @@ export function solveTeamRosterForFormatAndMode(formatKey, totalBowlers, balanci
     const teamsChangedCount = activeCounts.filter(c => c !== targetSize).length;
 
     if (maxDelta > 1) return;
+    if (teamsChangedCount * 5 > activeCount * 4) return;
 
     const teams = activeCounts.map((count, idx) => {
       const dist = calculateEqualTeamBowlDistribution(targetSize, bowlsPerPlayer, count);
@@ -204,9 +208,8 @@ export function solveTeamRosterForFormatAndMode(formatKey, totalBowlers, balanci
     });
   }
 
-  const minQByCap = Math.ceil(totalBowlers / getMaxTeamBowlersCap());
-  const minQByBowls = Math.ceil((totalBowlers * 4) / Math.max(1, totalTeamBowls));
-  const minQ = Math.max(minActiveTeams, minQByCap, minQByBowls, 2);
+  const minQByCap = Math.ceil(totalBowlers / getMaxTeamBowlersCap(effectiveMode));
+  const minQ = Math.max(minActiveTeams, minQByCap, 2);
   const maxQ = Math.min(160, totalBowlers);
 
   if (isRoundRobin && effectiveMode === 'optimizeTeamNumbers' && targetSize >= 2 && targetSize <= 4) {
@@ -219,14 +222,14 @@ export function solveTeamRosterForFormatAndMode(formatKey, totalBowlers, balanci
       if (activeCounts.reduce((acc, c) => acc + c, 0) !== totalBowlers) return;
 
       for (const c of activeCounts) {
-        if (Math.abs(c - targetSize) > 1 || !isTeamBowlAndBowlerValid(formatKey, c)) return;
+        if (Math.abs(c - targetSize) > 1 || !isTeamBowlAndBowlerValid(formatKey, c, effectiveMode)) return;
       }
 
       const alteredTeamsCount = activeCounts.filter(c => c !== targetSize).length;
       const totalTeamsCount = activeCount + byeCount;
       if (totalTeamsCount <= 0 || totalTeamsCount % 2 !== 0) return;
 
-      if (alteredTeamsCount > Math.floor(activeCount * 0.8)) return;
+      if (alteredTeamsCount * 5 > activeCount * 4) return;
 
       const teams = activeCounts.map((count, idx) => {
         const dist = calculateEqualTeamBowlDistribution(targetSize, bowlsPerPlayer, count);
@@ -281,7 +284,7 @@ export function solveTeamRosterForFormatAndMode(formatKey, totalBowlers, balanci
     function buildCountsForTargetActiveCount(targetActiveCount) {
       if (targetActiveCount < minActiveTeams) return null;
       const minTeamSize = Math.max(1, targetSize - 1);
-      const maxTeamSize = Math.min(getMaxTeamBowlersCap(), targetSize + 1);
+      const maxTeamSize = Math.min(getMaxTeamBowlersCap(effectiveMode), targetSize + 1);
       if (minTeamSize > maxTeamSize) return null;
       if (totalBowlers < targetActiveCount * minTeamSize || totalBowlers > targetActiveCount * maxTeamSize) {
         return null;
@@ -294,7 +297,7 @@ export function solveTeamRosterForFormatAndMode(formatKey, totalBowlers, balanci
 
       if (sum < totalBowlers) {
         for (let i = 0; i < targetActiveCount && sum < totalBowlers; i++) {
-          while (counts[i] < maxTeamSize && sum < totalBowlers && isTeamBowlAndBowlerValid(formatKey, counts[i] + 1)) {
+          while (counts[i] < maxTeamSize && sum < totalBowlers && isTeamBowlAndBowlerValid(formatKey, counts[i] + 1, effectiveMode)) {
             counts[i] += 1;
             sum += 1;
           }
@@ -303,7 +306,7 @@ export function solveTeamRosterForFormatAndMode(formatKey, totalBowlers, balanci
 
       if (sum > totalBowlers) {
         for (let i = targetActiveCount - 1; i >= 0 && sum > totalBowlers; i--) {
-          while (counts[i] > minTeamSize && sum > totalBowlers && isTeamBowlAndBowlerValid(formatKey, counts[i] - 1)) {
+          while (counts[i] > minTeamSize && sum > totalBowlers && isTeamBowlAndBowlerValid(formatKey, counts[i] - 1, effectiveMode)) {
             counts[i] -= 1;
             sum -= 1;
           }
@@ -366,7 +369,7 @@ export function solveTeamRosterForFormatAndMode(formatKey, totalBowlers, balanci
     let validEven = true;
     for (let i = 0; i < q; i++) {
       const c = base + (i < rem ? 1 : 0);
-      if (Math.abs(c - targetSize) > 1 || !isTeamBowlAndBowlerValid(formatKey, c)) {
+      if (Math.abs(c - targetSize) > 1 || !isTeamBowlAndBowlerValid(formatKey, c, effectiveMode)) {
         validEven = false;
         break;
       }
@@ -390,7 +393,7 @@ export function solveTeamRosterForFormatAndMode(formatKey, totalBowlers, balanci
     if (rem > 0 && targetSize >= 2 && targetSize <= 4) {
       const fullTeamsCount = Math.floor(totalBowlers / targetSize);
       if (fullTeamsCount >= 1) {
-        if (Math.abs(rem - targetSize) <= 1 && isTeamBowlAndBowlerValid(formatKey, rem)) {
+        if (Math.abs(rem - targetSize) <= 1 && isTeamBowlAndBowlerValid(formatKey, rem, effectiveMode)) {
           const countsWithPartial = Array.from({ length: fullTeamsCount }, () => targetSize).concat([rem]);
           if (countsWithPartial.length >= minActiveTeams) {
             const byeNeeded = (!isRoundRobin && countsWithPartial.length % 2 !== 0) ? 1 : 0;
@@ -403,7 +406,7 @@ export function solveTeamRosterForFormatAndMode(formatKey, totalBowlers, balanci
           }
         }
 
-        if (fullTeamsCount >= rem && isTeamBowlAndBowlerValid(formatKey, targetSize - 1)) {
+        if (fullTeamsCount >= rem && isTeamBowlAndBowlerValid(formatKey, targetSize - 1, effectiveMode)) {
           const countsTrimmed = [];
           for (let i = 0; i < fullTeamsCount; i++) {
             countsTrimmed.push(i < rem ? (targetSize - 1) : targetSize);
@@ -456,25 +459,44 @@ export function solveTeamRosterForFormatAndMode(formatKey, totalBowlers, balanci
   return candidates[0];
 }
 
-export function canFormAnyValidTeamsForFormat(formatKey, totalBowlers) {
+export function getMinValidTeamSizeForFormat(formatKey, balancingModeOverride = null) {
   const spec = FORMAT_SPECS[formatKey];
-  if (!spec || !Number.isInteger(totalBowlers) || totalBowlers < 1) return false;
-  const maxBowlersAllowed = getMaxTeamBowlersCap();
+  if (!spec) return 1;
+  const effectiveMode = balancingModeOverride || (state.selectedTournamentFormat === 'sectionKnockout' ? 'byes' : state.balancingMode);
+  for (let c = 1; c <= 5; c++) {
+    if (isTeamBowlAndBowlerValid(formatKey, c, effectiveMode)) return c;
+  }
+  return spec.targetTeamSize;
+}
+
+export function getMaxValidActiveTeamsForFormat(formatKey, totalBowlers, balancingModeOverride = null) {
+  const spec = FORMAT_SPECS[formatKey];
+  if (!spec || !Number.isInteger(totalBowlers) || totalBowlers < 1) return 0;
+  const effectiveMode = balancingModeOverride || (state.selectedTournamentFormat === 'sectionKnockout' ? 'byes' : state.balancingMode);
+  const maxBowlersAllowed = getMaxTeamBowlersCap(effectiveMode);
   const minQ = Math.max(1, Math.ceil(totalBowlers / maxBowlersAllowed));
-  for (let q = minQ; q <= totalBowlers; q++) {
+  for (let q = Math.min(160, totalBowlers); q >= minQ; q--) {
     const base = Math.floor(totalBowlers / q);
     const rem = totalBowlers % q;
     let ok = true;
+    let changedCount = 0;
     for (let i = 0; i < q; i++) {
       const c = base + (i < rem ? 1 : 0);
-      if (!isTeamBowlAndBowlerValid(formatKey, c)) {
+      if (!isTeamBowlAndBowlerValid(formatKey, c, effectiveMode)) {
         ok = false;
         break;
       }
+      if (c !== spec.targetTeamSize) {
+        changedCount++;
+      }
     }
-    if (ok) return true;
+    if (ok && changedCount * 5 <= q * 4) return q;
   }
-  return false;
+  return 0;
+}
+
+export function canFormAnyValidTeamsForFormat(formatKey, totalBowlers) {
+  return getMaxValidActiveTeamsForFormat(formatKey, totalBowlers) > 0;
 }
 
 export function resolveBestFitSelection() {
@@ -531,7 +553,7 @@ export function evaluateTournamentSetupRules() {
     if (!best) {
       return {
         ok: false,
-        warningText: 'Insufficient bowlers to create a tournament.',
+        warningText: 'Insufficient teams to create this type of tournament.',
         resolvedFormatKey: state.selectedFormat,
         solution: null
       };
@@ -554,6 +576,19 @@ export function evaluateTournamentSetupRules() {
       warningText: '',
       resolvedFormatKey: manualKey,
       solution: manualSolution
+    };
+  }
+
+  const effectiveMode = (tournamentFormat === 'sectionKnockout') ? 'byes' : balancingMode;
+  const minValidSize = getMinValidTeamSizeForFormat(manualKey, effectiveMode);
+  const maxValidTeams = getMaxValidActiveTeamsForFormat(manualKey, totalBowlers, effectiveMode);
+
+  if (totalBowlers < minActiveTeams * minValidSize || (maxValidTeams > 0 && maxValidTeams < minActiveTeams)) {
+    return {
+      ok: false,
+      warningText: 'Insufficient teams to create this type of tournament.',
+      resolvedFormatKey: manualKey,
+      solution: null
     };
   }
 

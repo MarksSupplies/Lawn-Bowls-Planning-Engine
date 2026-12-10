@@ -1084,7 +1084,13 @@ export function calculateAdjustedSectionQualifyingSpots(totalTeamsCount, numSect
     };
   }
 
-  let targetTotalSpots = desiredTotal;
+  const minBracketSpots = (
+    state.selectedTournamentFormat === 'sectionKnockout' &&
+    state.selectedLifeSystem !== 'singleLife' &&
+    totalTeamsCount >= 4
+  ) ? 4 : 2;
+
+  let targetTotalSpots = Math.max(minBracketSpots, desiredTotal);
   if (targetTotalSpots > totalTeamsCount) {
     targetTotalSpots = totalTeamsCount;
   }
@@ -1093,7 +1099,7 @@ export function calculateAdjustedSectionQualifyingSpots(totalTeamsCount, numSect
     if (targetTotalSpots + 1 <= totalTeamsCount) {
       targetTotalSpots += 1;
     } else {
-      targetTotalSpots = Math.max(2, targetTotalSpots - 1);
+      targetTotalSpots = Math.max(minBracketSpots, targetTotalSpots - 1);
     }
   }
 
