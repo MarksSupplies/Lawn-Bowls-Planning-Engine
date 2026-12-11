@@ -528,17 +528,17 @@
       </div>
 
       <!-- Knockout Bracket View Container -->
-      <div id="knockoutBracketContainer" class="hidden bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-6 shadow-sm space-y-6">
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+      <div id="knockoutBracketContainer" class="hidden bg-white border border-slate-200/80 rounded-2xl p-2 sm:p-3 shadow-sm space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-1.5">
           <div class="flex items-center space-x-2">
-            <i class="ph-bold ph-tree-structure text-bowls-700 text-xl"></i>
-            <h3 id="bracketTitleHeading" class="text-base font-extrabold text-slate-900">Knockout Bracket Tree</h3>
+            <i class="ph-bold ph-tree-structure text-bowls-700 text-lg"></i>
+            <h3 id="bracketTitleHeading" class="text-sm sm:text-base font-extrabold text-slate-900">Knockout Bracket Tree</h3>
           </div>
           <div class="flex items-center space-x-2">
-            <span id="bracketSystemBadge" class="text-xs font-bold px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+            <span id="bracketSystemBadge" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
               Single Life Elimination
             </span>
-            <button type="button" onclick="printCurrentScheduleView()" class="no-print bg-slate-800 hover:bg-slate-700 text-white font-bold px-3 py-1 rounded-lg text-xs transition shadow-xs inline-flex items-center space-x-1">
+            <button type="button" onclick="printCurrentScheduleView()" class="no-print bg-slate-800 hover:bg-slate-700 text-white font-bold px-2.5 py-1 rounded-lg text-xs transition shadow-xs inline-flex items-center space-x-1">
               <i class="ph-bold ph-printer"></i>
               <span>Print</span>
             </button>
@@ -546,9 +546,9 @@
         </div>
         <!-- Top Native Horizontal Scrollbar Above Round Headers -->
         <div id="bracketTopScrollbar" class="overflow-x-auto" onscroll="syncBracketScroll('top')">
-          <div id="bracketTopScrollbarInner" class="h-4"></div>
+          <div id="bracketTopScrollbarInner" class="h-2.5"></div>
         </div>
-        <div id="bracketTreeContent" class="overflow-x-auto pb-4" onscroll="syncBracketScroll('bottom')">
+        <div id="bracketTreeContent" class="overflow-x-auto pb-1" onscroll="syncBracketScroll('bottom')">
           <!-- Dynamic Bracket Trees Rendered Here -->
         </div>
       </div>

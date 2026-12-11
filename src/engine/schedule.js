@@ -1411,3 +1411,38 @@ export function getSeededBracketTeams(qualifiers) {
   }
   return seeded;
 }
+
+export function buildPendingSectionQualifierPlaceholders(sectionsStandings, perSectionSpots, targetTotalSpots = 0) {
+  const placeholders = [];
+  (sectionsStandings || []).forEach((sec, sIdx) => {
+    const spots = (perSectionSpots && perSectionSpots[sIdx]) || 0;
+    for (let rank = 1; rank <= spots; rank++) {
+      const label = `Section ${sec.sectionLetter} #${rank}`;
+      placeholders.push({
+        team: {
+          label,
+          placeholderLabel: `TBD • ${label}`,
+          isPlaceholder: true
+        },
+        sectionLetter: sec.sectionLetter,
+        sectionRank: rank
+      });
+    }
+  });
+
+  if (placeholders.length === 0 && targetTotalSpots > 0) {
+    for (let idx = 0; idx < targetTotalSpots; idx++) {
+      const label = `Qualifier ${idx + 1}`;
+      placeholders.push({
+        team: {
+          label,
+          placeholderLabel: `TBD • ${label}`,
+          isPlaceholder: true
+        },
+        sectionRank: idx + 1
+      });
+    }
+  }
+
+  return placeholders;
+}

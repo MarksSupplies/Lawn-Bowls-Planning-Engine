@@ -37,7 +37,8 @@ import {
   calculateAdjustedSectionQualifyingSpots,
   getSectionPlayStandingsBySection,
   getResolvedSectionQualifyingAllocations,
-  getSeededBracketTeams
+  getSeededBracketTeams,
+  buildPendingSectionQualifierPlaceholders
 } from "../engine/schedule.js";
 import {
   syncTournamentRuleWarningModal,
@@ -1734,25 +1735,26 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
     const hasWinner = scoreRec.winner === 'A' || scoreRec.winner === 'B';
     const isLoser = hasWinner && !isWinner;
 
-    if (!teamObj) {
+    if (!teamObj || teamObj.isPlaceholder) {
+      const displayPlaceholder = (teamObj && teamObj.placeholderLabel) ? teamObj.placeholderLabel : placeholderText;
       return `
-        <div class="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg border border-dashed border-slate-200 bg-slate-50/70 text-xs text-slate-400 italic">
-          <span class="truncate">${placeholderText}</span>
+        <div class="flex items-center justify-between gap-1 px-1 py-0.5 rounded border border-dashed border-slate-200 bg-slate-50/70 text-[9.5px] sm:text-[10px] leading-tight text-slate-500 italic">
+          <span class="min-w-0 break-words">${displayPlaceholder}</span>
           <input type="text" inputmode="numeric" pattern="[0-9]*"
             data-match-id="${matchId}" data-side="${slotSide}"
             value="${currentScore}"
             placeholder="-"
             oninput="updateBracketMatchScore('${matchId}', '${slotSide}', this.value)"
-            class="bracket-score-input w-11 text-center bg-white border border-slate-200 focus:border-bowls-700 rounded py-0.5 text-xs font-extrabold text-slate-800 outline-none flex-shrink-0"
+            class="bracket-score-input w-7 sm:w-8 text-center bg-white border border-slate-200 focus:border-bowls-700 rounded py-0 text-[10px] font-extrabold text-slate-800 outline-none flex-shrink-0"
           />
         </div>
       `;
     }
     if (teamObj.isBye) {
       return `
-        <div class="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50/70 text-xs text-amber-800 font-semibold">
+        <div class="flex items-center justify-between gap-1 px-1 py-0.5 rounded border border-amber-200 bg-amber-50/70 text-[9.5px] sm:text-[10px] leading-tight text-amber-800 font-semibold">
           <span>BYE</span>
-          <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">Auto</span>
+          <span class="text-[8.5px] font-bold px-1 py-0 rounded bg-amber-100 text-amber-900">Auto</span>
         </div>
       `;
     }
@@ -1764,20 +1766,21 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
       : (isLoser ? 'border-slate-200 bg-slate-50/60 text-slate-500 opacity-80' : 'border-slate-200 bg-white text-slate-900');
 
     return `
-      <div class="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg border ${winnerCardStyle} text-xs transition-colors">
+      <div class="flex items-center justify-between gap-1 px-1 py-0.5 rounded border ${winnerCardStyle} text-[9.5px] sm:text-[10px] transition-colors">
         <div class="min-w-0">
-          <div class="font-extrabold truncate flex items-center gap-1">
+          <div class="font-extrabold flex flex-wrap items-center gap-x-1 gap-y-0 leading-tight">
             <span>${teamObj.label}</span>
-            ${isWinner ? '<span class="text-[9px] font-black uppercase px-1.5 py-0.2 rounded bg-emerald-600 text-white">Win</span>' : ''}
+            <span class="text-[8.5px] font-semibold text-slate-500">• ${bowlsCount} bowls</span>
+            ${isWinner ? '<span class="text-[7.5px] font-black uppercase px-1 py-0 rounded bg-emerald-600 text-white">Win</span>' : ''}
           </div>
-          <div class="text-[10px] text-slate-500 truncate">${skipName ? `Skip: ${skipName.toUpperCase()} • ` : ''}${bowlsCount} bowls</div>
+          ${skipName ? `<div class="text-[8.5px] leading-tight text-slate-500 break-words">Skip: ${skipName.toUpperCase()}</div>` : ''}
         </div>
         <input type="text" inputmode="numeric" pattern="[0-9]*"
           data-match-id="${matchId}" data-side="${slotSide}"
           value="${currentScore}"
           placeholder="0"
           oninput="updateBracketMatchScore('${matchId}', '${slotSide}', this.value)"
-          class="bracket-score-input w-11 text-center ${isWinner ? 'bg-white border-emerald-500 text-emerald-900' : 'bg-slate-50 border-slate-300 text-slate-900'} border focus:border-bowls-700 rounded py-0.5 text-xs font-extrabold outline-none flex-shrink-0"
+          class="bracket-score-input w-7 sm:w-8 text-center ${isWinner ? 'bg-white border-emerald-500 text-emerald-900' : 'bg-slate-50 border-slate-300 text-slate-900'} border focus:border-bowls-700 rounded py-0 text-[10px] font-extrabold outline-none flex-shrink-0"
         />
       </div>
     `;
@@ -1785,17 +1788,17 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
 
   const resolveAdvancingTeam = (teamA, teamB, matchId) => {
     const rec = getMatchScoreRecord(matchId);
-    if (rec.winner === 'A' && teamA && !teamA.isBye) return teamA;
-    if (rec.winner === 'B' && teamB && !teamB.isBye) return teamB;
-    if ((!teamA || teamA.isBye) && teamB && !teamB.isBye) return teamB;
-    if ((!teamB || teamB.isBye) && teamA && !teamA.isBye) return teamA;
+    if (rec.winner === 'A' && teamA && !teamA.isBye && !teamA.isPlaceholder) return teamA;
+    if (rec.winner === 'B' && teamB && !teamB.isBye && !teamB.isPlaceholder) return teamB;
+    if ((!teamA || teamA.isBye) && teamB && !teamB.isBye && !teamB.isPlaceholder) return teamB;
+    if ((!teamB || teamB.isBye) && teamA && !teamA.isBye && !teamA.isPlaceholder) return teamA;
     return null;
   };
 
   const resolveLosingTeam = (teamA, teamB, matchId) => {
     const rec = getMatchScoreRecord(matchId);
-    if (rec.winner === 'A' && teamB && !teamB.isBye) return teamB;
-    if (rec.winner === 'B' && teamA && !teamA.isBye) return teamA;
+    if (rec.winner === 'A' && teamB && !teamB.isBye && !teamB.isPlaceholder) return teamB;
+    if (rec.winner === 'B' && teamA && !teamA.isBye && !teamA.isPlaceholder) return teamA;
     return null;
   };
 
@@ -1867,11 +1870,11 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
     currentMatchCount /= 2;
   }
 
-  let treeHTML = '<div class="flex items-stretch gap-6 min-w-max py-2">';
+  let treeHTML = '<div class="flex items-stretch gap-1.5 sm:gap-2 min-w-max py-0.5">';
 
   roundsData.forEach((rd, rIdx) => {
     const gapMultiplier = Math.pow(2, rIdx);
-    const matchSpacingClass = gapMultiplier > 1 ? `style="gap: ${gapMultiplier * 1.25}rem;"` : 'class="space-y-4"';
+    const matchSpacingClass = gapMultiplier > 1 ? `style="gap: ${gapMultiplier * 0.2}rem;"` : 'class="space-y-1"';
 
     let matchesHTML = '';
     rd.matches.forEach((m) => {
@@ -1881,33 +1884,27 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
         : 'border-slate-200 bg-white shadow-xs hover:border-emerald-400';
 
       matchesHTML += `
-        <div class="w-60 rounded-xl border ${cardBorder} p-3 flex flex-col justify-between space-y-2 transition">
-          <div class="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-slate-500 border-b border-slate-100 pb-1.5">
+        <div class="w-[152px] sm:w-44 rounded-lg border ${cardBorder} p-1 flex flex-col justify-between space-y-0.5 transition">
+          <div class="flex flex-wrap items-center justify-between gap-1 text-[8px] sm:text-[8.5px] font-extrabold uppercase tracking-tight text-slate-500 border-b border-slate-100 pb-0.5">
             <span>${m.matchId}</span>
             ${isByeCard
-              ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">BYE ADVANCE</span>'
-              : `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">Green ${m.green} • Rink ${m.rink}</span>`}
+              ? '<span class="px-1 py-0 rounded bg-amber-100 text-amber-800 whitespace-nowrap">BYE ADVANCE</span>'
+              : `<span class="px-1 py-0 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap">Green ${m.green} • Rink ${m.rink}</span>`}
           </div>
-          <div class="space-y-1.5">
+          <div class="space-y-0.5">
             ${formatTeamLine(m.teamA, m.placeholderA, 'A', m.matchId)}
             ${formatTeamLine(m.teamB, m.placeholderB, 'B', m.matchId)}
           </div>
-          ${m.winnerTeam ? `
-            <div class="pt-1 border-t border-slate-100 flex items-center justify-between text-[10px]">
-              <span class="font-bold text-slate-400 uppercase">Advances</span>
-              <span class="font-extrabold text-emerald-700">${m.winnerTeam.label}</span>
-            </div>
-          ` : ''}
         </div>
       `;
     });
 
     treeHTML += `
       <div class="flex flex-col">
-        <div class="mb-3 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-extrabold uppercase tracking-wider text-center">
+        <div class="mb-1 px-1.5 py-0.5 rounded bg-slate-900 text-white text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-center">
           ${rd.title}
         </div>
-        <div class="flex-1 flex flex-col justify-around ${gapMultiplier > 1 ? '' : 'space-y-4'}" ${gapMultiplier > 1 ? matchSpacingClass : ''}>
+        <div class="flex-1 flex flex-col justify-around ${gapMultiplier > 1 ? '' : 'space-y-1'}" ${gapMultiplier > 1 ? matchSpacingClass : ''}>
           ${matchesHTML}
         </div>
       </div>
@@ -1938,12 +1935,12 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
       plateWinners.push(pWinner);
 
       plateMatchesHTML += `
-        <div class="w-60 rounded-xl border border-amber-300 bg-amber-50/40 p-3 space-y-2 shadow-2xs">
-          <div class="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-amber-900 border-b border-amber-200/80 pb-1.5">
+        <div class="w-[152px] sm:w-44 rounded-lg border border-amber-300 bg-amber-50/40 p-1 space-y-0.5 shadow-2xs">
+          <div class="flex flex-wrap items-center justify-between gap-1 text-[8px] sm:text-[8.5px] font-extrabold uppercase tracking-tight text-amber-900 border-b border-amber-200/80 pb-0.5">
             <span>${pMatchId}</span>
-            <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">Green ${plateSlot.green} • Rink ${plateSlot.rink}</span>
+            <span class="px-1 py-0 rounded bg-amber-100 text-amber-900 border border-amber-300 whitespace-nowrap">Green ${plateSlot.green} • Rink ${plateSlot.rink}</span>
           </div>
-          <div class="space-y-1.5">
+          <div class="space-y-0.5">
             ${formatTeamLine(pTeamA, `Loser Slot ${p * 2 + 1}`, 'A', pMatchId)}
             ${formatTeamLine(pTeamB, `Loser Slot ${p * 2 + 2}`, 'B', pMatchId)}
           </div>
@@ -1952,11 +1949,11 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
     }
 
     treeHTML += `
-      <div class="flex flex-col border-l-2 border-dashed border-amber-300 pl-6">
-        <div class="mb-3 px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-extrabold uppercase tracking-wider text-center">
+      <div class="flex flex-col border-l-2 border-dashed border-amber-300 pl-1.5 sm:pl-2">
+        <div class="mb-1 px-1.5 py-0.5 rounded bg-amber-700 text-white text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-center">
           ${plateTitle}
         </div>
-        <div class="flex-1 flex flex-col justify-center space-y-4">
+        <div class="flex-1 flex flex-col justify-center space-y-1">
           ${plateMatchesHTML}
         </div>
       </div>
@@ -1973,23 +1970,23 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
       const finalChamp = resolveAdvancingTeam(winnersChamp, challengerTeam, finalMatchId);
 
       treeHTML += `
-        <div class="flex flex-col border-l-2 border-dashed border-emerald-400 pl-6">
-          <div class="mb-3 px-3 py-1.5 rounded-lg bg-emerald-800 text-white text-xs font-extrabold uppercase tracking-wider text-center">
+        <div class="flex flex-col border-l-2 border-dashed border-emerald-400 pl-1.5 sm:pl-2">
+          <div class="mb-1 px-1.5 py-0.5 rounded bg-emerald-800 text-white text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-center">
             Winning Loser Final
           </div>
           <div class="flex-1 flex flex-col justify-center">
-            <div class="w-64 rounded-xl border-2 border-emerald-500 bg-emerald-50/50 p-3 space-y-2 shadow-sm">
-              <div class="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-emerald-900 border-b border-emerald-200 pb-1.5">
+            <div class="w-[152px] sm:w-44 rounded-lg border-2 border-emerald-500 bg-emerald-50/50 p-1 space-y-0.5 shadow-sm">
+              <div class="flex flex-wrap items-center justify-between gap-1 text-[8px] sm:text-[8.5px] font-extrabold uppercase tracking-tight text-emerald-900 border-b border-emerald-200 pb-0.5">
                 <span>${finalMatchId}</span>
-                <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300">Green ${finalSlot.green} • Rink ${finalSlot.rink}</span>
+                <span class="px-1 py-0 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 whitespace-nowrap">Green ${finalSlot.green} • Rink ${finalSlot.rink}</span>
               </div>
-              <div class="space-y-1.5">
+              <div class="space-y-0.5">
                 ${formatTeamLine(winnersChamp, 'Winners Bracket Winner', 'A', finalMatchId)}
                 ${formatTeamLine(challengerTeam, 'Winning Loser / Repechage', 'B', finalMatchId)}
               </div>
               ${finalChamp ? `
-                <div class="pt-1.5 border-t border-emerald-200 flex items-center justify-between text-xs">
-                  <span class="font-bold text-emerald-800 uppercase text-[10px]">Champion</span>
+                <div class="pt-0.5 border-t border-emerald-200 flex items-center justify-between text-[9px]">
+                  <span class="font-bold text-emerald-800 uppercase text-[8px]">Champion</span>
                   <span class="font-black text-emerald-900">${finalChamp.label}</span>
                 </div>
               ` : ''}
@@ -2010,12 +2007,12 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
     for (let p = 0; p < platePairCount; p++) {
       const pMatchId = `POST-PLATE-M${p + 1}`;
       plateCards += `
-        <div class="w-60 rounded-xl border border-amber-300 bg-amber-50/40 p-3 space-y-2">
-          <div class="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-amber-900 border-b border-amber-200 pb-1.5">
+        <div class="w-[152px] sm:w-44 rounded-lg border border-amber-300 bg-amber-50/40 p-1 space-y-0.5">
+          <div class="flex flex-wrap items-center justify-between gap-1 text-[8px] sm:text-[8.5px] font-extrabold uppercase tracking-tight text-amber-900 border-b border-amber-200 pb-0.5">
             <span>${pMatchId}</span>
-            <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">Green ${plateSlot.green} • Rink ${plateSlot.rink}</span>
+            <span class="px-1 py-0 rounded bg-amber-100 text-amber-900 whitespace-nowrap">Green ${plateSlot.green} • Rink ${plateSlot.rink}</span>
           </div>
-          <div class="space-y-1.5">
+          <div class="space-y-0.5">
             ${formatTeamLine(firstRoundLosers[p * 2] || null, `Section Non-Qualifier ${p * 2 + 1}`, 'A', pMatchId)}
             ${formatTeamLine(firstRoundLosers[p * 2 + 1] || null, `Section Non-Qualifier ${p * 2 + 2}`, 'B', pMatchId)}
           </div>
@@ -2023,11 +2020,11 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
       `;
     }
     treeHTML += `
-      <div class="flex flex-col border-l-2 border-dashed border-amber-300 pl-6">
-        <div class="mb-3 px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-extrabold uppercase tracking-wider text-center">
+      <div class="flex flex-col border-l-2 border-dashed border-amber-300 pl-1.5 sm:pl-2">
+        <div class="mb-1 px-1.5 py-0.5 rounded bg-amber-700 text-white text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-center">
           Plate Bracket
         </div>
-        <div class="flex-1 flex flex-col justify-center space-y-4">
+        <div class="flex-1 flex flex-col justify-center space-y-1">
           ${plateCards}
         </div>
       </div>
@@ -2147,29 +2144,28 @@ export function renderTieBreakResultsView() {
 }
 
 export function renderPostSectionBracketView() {
-  const { allQualifiers, allNonQualifiers, qualificationDetermined, targetTotalSpots } = getResolvedSectionQualifyingAllocations();
+  const {
+    allQualifiers,
+    qualificationDetermined,
+    targetTotalSpots,
+    sectionsStandings,
+    perSectionSpots
+  } = getResolvedSectionQualifyingAllocations();
   const lifeSys = state.selectedLifeSystem || 'singleLife';
+  const showPlate = (lifeSys === 'doubleLifePlate');
 
   if (!qualificationDetermined) {
-    renderKnockoutBracketTree(
-      lifeSys,
-      [],
-      'Post Section Play Knockout Brackets',
-      false
+    const pendingQualifiers = buildPendingSectionQualifierPlaceholders(
+      sectionsStandings,
+      perSectionSpots,
+      targetTotalSpots
     );
-    const container = document.getElementById('bracketTreeContent');
-    if (container) {
-      container.innerHTML = `
-        <div class="p-5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900">
-          Complete Section Play results (and any 1-end play-offs) to populate the ${targetTotalSpots} qualifying bracket slots.
-        </div>
-      `;
-    }
+    const bracketTeams = getSeededBracketTeams(pendingQualifiers);
+    renderKnockoutBracketTree(lifeSys, bracketTeams, 'Post Section Play Knockout Brackets', showPlate);
     return;
   }
 
   const bracketTeams = getSeededBracketTeams(allQualifiers);
-  const showPlate = (lifeSys === 'doubleLifePlate');
   renderKnockoutBracketTree(lifeSys, bracketTeams, 'Post Section Play Knockout Brackets', showPlate);
 }
 
