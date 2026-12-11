@@ -22,11 +22,13 @@ import {
   setLastDismissedTieBreakSignature,
   clearMasterRosterNames,
   applyNormalizedStoreSnapshot,
-  resetStoreToDefaults
+  resetStoreToDefaults,
+  sanitizeRosterEntryName
 } from "../state/store.js";
 import {
   isSectionPlayByeGame,
-  getMatchScoreRecord
+  getMatchScoreRecord,
+  computeUpdatedBracketMatchResult
 } from "../engine/schedule.js";
 import {
   showImportStatus,
@@ -56,8 +58,16 @@ export const appStateActions = {
     return adjustBowlers(delta);
   },
   updateRosterCell(teamIdx, posIdx, val) {
+    const cappedVal = sanitizeRosterEntryName(val);
     if (!masterRoster[teamIdx]) masterRoster[teamIdx] = ['', '', '', ''];
-    masterRoster[teamIdx][posIdx] = val;
+    masterRoster[teamIdx][posIdx] = cappedVal;
+
+    if (typeof document !== 'undefined') {
+      const inputEl = document.getElementById(`roster_input_${teamIdx}_${posIdx}`);
+      if (inputEl && inputEl.value !== cappedVal) {
+        inputEl.value = cappedVal;
+      }
+    }
 
     let lastFilledRow = -1;
     for (let r = 0; r < 160; r++) {
@@ -577,6 +587,14 @@ export function setScoreMetric(teamLabel, matchNum, field, val) {
 
 export function handleScoreMetricBlur(teamLabel) {
   return appStateActions.handleScoreMetricBlur(teamLabel);
+}
+
+export function setBracketMatchOutcome(matchId, side, outcome) {
+  const current = getMatchScoreRecord(matchId);
+  const updated = computeUpdatedBracketMatchResult(current, side, outcome);
+  modeScorecardStore[matchId] = updated;
+  saveAppStateToLocalStorage();
+  updateUI();
 }
 
 export function updateBracketMatchScore(matchId, side, rawVal) {

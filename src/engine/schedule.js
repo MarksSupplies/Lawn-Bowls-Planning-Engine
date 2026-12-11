@@ -1446,3 +1446,344 @@ export function buildPendingSectionQualifierPlaceholders(sectionsStandings, perS
 
   return placeholders;
 }
+
+export function isBracketRealTeam(team) {
+  return Boolean(team && !team.isBye && !team.isPlaceholder);
+}
+
+export function isBracketByeSlot(team) {
+  return Boolean(team && team.isBye === true);
+}
+
+export function resolveBracketAdvancingTeam(teamA, teamB, scoreRec) {
+  const rec = scoreRec || { winner: '' };
+  const realA = isBracketRealTeam(teamA);
+  const realB = isBracketRealTeam(teamB);
+
+  if (realA && realB) {
+    if (rec.winner === 'A') return teamA;
+    if (rec.winner === 'B') return teamB;
+    return null;
+  }
+
+  if (realA && isBracketByeSlot(teamB)) return teamA;
+  if (realB && isBracketByeSlot(teamA)) return teamB;
+
+  return null;
+}
+
+export function resolveBracketLosingTeam(teamA, teamB, scoreRec) {
+  const rec = scoreRec || { winner: '' };
+  if (isBracketRealTeam(teamA) && isBracketRealTeam(teamB)) {
+    if (rec.winner === 'A') return teamB;
+    if (rec.winner === 'B') return teamA;
+  }
+  return null;
+}
+
+export function computeUpdatedBracketMatchResult(currentRecord, side, outcome, options = {}) {
+  const rec = currentRecord || { scoreA: '', scoreB: '', winner: '' };
+  const hasRealA = options.hasRealA !== false;
+  const hasRealB = options.hasRealB !== false;
+  const isByeMatch = options.isByeMatch === true;
+
+  if (isByeMatch) {
+    if (hasRealA && !hasRealB) return { ...rec, winner: 'A' };
+    if (hasRealB && !hasRealA) return { ...rec, winner: 'B' };
+    return { ...rec, winner: '' };
+  }
+
+  if (!hasRealA || !hasRealB) {
+    return { ...rec, winner: '' };
+  }
+
+  const normalizedOutcome = String(outcome || '').toUpperCase();
+  if (normalizedOutcome !== 'W' && normalizedOutcome !== 'L') {
+    return { ...rec };
+  }
+
+  let targetWinner = '';
+  if (side === 'A') {
+    targetWinner = normalizedOutcome === 'W' ? 'A' : 'B';
+  } else if (side === 'B') {
+    targetWinner = normalizedOutcome === 'W' ? 'B' : 'A';
+  }
+
+  const allowToggle = options.toggle !== false;
+  const nextWinner = (allowToggle && rec.winner === targetWinner) ? '' : targetWinner;
+  return {
+    ...rec,
+    winner: nextWinner
+  };
+}
+
+export function computeEqualizedMatchCardHeights(roundCardHeights, hasWinnerColumn = false) {
+  if (!Array.isArray(roundCardHeights) || roundCardHeights.length === 0) return [];
+  const matchRoundCount = (hasWinnerColumn && roundCardHeights.length >= 2)
+    ? roundCardHeights.length - 1
+    : roundCardHeights.length;
+
+  let maxH = 0;
+  for (let r = 0; r < matchRoundCount; r++) {
+    const row = roundCardHeights[r] || [];
+    for (let m = 0; m < row.length; m++) {
+      if ((row[m] || 0) > maxH) {
+        maxH = row[m];
+      }
+    }
+  }
+
+  return roundCardHeights.map((row, r) => {
+    if (hasWinnerColumn && r === roundCardHeights.length - 1) {
+      return [...row];
+    }
+    return row.map(() => maxH || 64);
+  });
+}
+
+export function computeKnockoutBracketLayout(roundCardHeights, cardWidth, options = {}) {
+  const totalRounds = Array.isArray(roundCardHeights) ? roundCardHeights.length : 0;
+  if (totalRounds === 0 || cardWidth <= 0) {
+    return {
+      cardTops: [],
+      cardBottoms: [],
+      cardCenters: [],
+      colLefts: [],
+      colTucked: [],
+      headerWidth: 0,
+      headerLefts: [],
+      headerRows: [],
+      headerZoneHeight: 0,
+      totalCardsHeight: 0,
+      stageWidth: 0,
+      stageHeight: 0,
+      connectors: []
+    };
+  }
+
+  const r1Gap = options.r1Gap ?? 4;
+  const colGap = options.colGap ?? 16;
+  const minVertClearance = options.minVertClearance ?? 3;
+  const minPrev2Gap = options.minPrev2Gap ?? 4;
+  const headerRowHeight = options.headerRowHeight ?? 22;
+  const hasWinnerColumn = Boolean(options.hasWinnerColumn && totalRounds >= 2);
+  const matchRoundCount = hasWinnerColumn ? totalRounds - 1 : totalRounds;
+
+  const cardTops = [];
+  const cardBottoms = [];
+  const cardCenters = [];
+
+  const r0Heights = roundCardHeights[0] || [];
+  cardTops[0] = [];
+  cardBottoms[0] = [];
+  cardCenters[0] = [];
+
+  let cursorY = 0;
+  for (let m = 0; m < r0Heights.length; m++) {
+    const h = r0Heights[m] || 64;
+    cardTops[0][m] = cursorY;
+    cardBottoms[0][m] = cursorY + h;
+    cardCenters[0][m] = cursorY + h / 2;
+    cursorY += h + r1Gap;
+  }
+  let maxBottom = Math.max(0, cursorY - r1Gap);
+
+  for (let rIdx = 1; rIdx < totalRounds; rIdx++) {
+    const heights = roundCardHeights[rIdx] || [];
+    cardTops[rIdx] = [];
+    cardBottoms[rIdx] = [];
+    cardCenters[rIdx] = [];
+
+    for (let m = 0; m < heights.length; m++) {
+      const h = heights[m] || 64;
+      const upperCenter = cardCenters[rIdx - 1][m * 2] ?? 0;
+      const lowerCenter = cardCenters[rIdx - 1][m * 2 + 1] ?? upperCenter;
+      const desiredCenter = (upperCenter + lowerCenter) / 2;
+      let top = desiredCenter - h / 2;
+      if (m > 0) {
+        const minTop = cardBottoms[rIdx][m - 1] + 4;
+        if (top < minTop) top = minTop;
+      }
+      cardTops[rIdx][m] = top;
+      cardBottoms[rIdx][m] = top + h;
+      cardCenters[rIdx][m] = top + h / 2;
+      maxBottom = Math.max(maxBottom, top + h);
+    }
+  }
+
+  const colLefts = [0];
+  const colTucked = [false];
+
+  for (let rIdx = 1; rIdx < totalRounds; rIdx++) {
+    const roundNum = rIdx + 1;
+    const isWinnerCol = hasWinnerColumn && rIdx === totalRounds - 1;
+    const isEligibleRound = !isWinnerCol && (roundNum >= matchRoundCount - 2);
+    const matchCount = (roundCardHeights[rIdx] || []).length;
+
+    let allCardsFitVertically = matchCount > 0;
+    for (let m = 0; m < matchCount; m++) {
+      const upperBottom = cardBottoms[rIdx - 1][m * 2];
+      const lowerTop = cardTops[rIdx - 1][m * 2 + 1];
+      const myTop = cardTops[rIdx][m];
+      const myBottom = cardBottoms[rIdx][m];
+      if (
+        upperBottom === undefined ||
+        lowerTop === undefined ||
+        myTop < upperBottom + minVertClearance ||
+        myBottom > lowerTop - minVertClearance
+      ) {
+        allCardsFitVertically = false;
+        break;
+      }
+    }
+
+    let tuckedLeft = colLefts[rIdx - 1] + Math.round(cardWidth / 2);
+    if (rIdx >= 2) {
+      tuckedLeft = Math.max(tuckedLeft, colLefts[rIdx - 2] + cardWidth + minPrev2Gap);
+    }
+
+    if (isEligibleRound && allCardsFitVertically && tuckedLeft < colLefts[rIdx - 1] + cardWidth - 8) {
+      colLefts[rIdx] = tuckedLeft;
+      colTucked[rIdx] = true;
+    } else {
+      colLefts[rIdx] = colLefts[rIdx - 1] + cardWidth + colGap;
+      colTucked[rIdx] = false;
+    }
+  }
+
+  const headerWidth = Math.max(44, Math.floor(cardWidth / 2) - 4);
+  const headerOffset = Math.round((cardWidth - headerWidth) / 2);
+  const headerLefts = colLefts.map(cLeft => cLeft + headerOffset);
+  const headerRows = [0];
+  let row0Right = headerLefts[0] + headerWidth;
+  let anyRow1 = false;
+  for (let rIdx = 1; rIdx < totalRounds; rIdx++) {
+    if (headerLefts[rIdx] >= row0Right + 2) {
+      headerRows[rIdx] = 0;
+      row0Right = headerLefts[rIdx] + headerWidth;
+    } else {
+      headerRows[rIdx] = 1;
+      anyRow1 = true;
+    }
+  }
+
+  const headerZoneHeight = anyRow1 ? (headerRowHeight * 2 + 10) : (headerRowHeight + 6);
+  const stageWidth = colLefts[totalRounds - 1] + cardWidth;
+  const stageHeight = headerZoneHeight + maxBottom;
+
+  const connectors = [];
+  for (let rIdx = 1; rIdx < totalRounds; rIdx++) {
+    const prevMatchCount = (roundCardHeights[rIdx - 1] || []).length;
+    const matchCount = (roundCardHeights[rIdx] || []).length;
+    const fRight = colLefts[rIdx - 1] + cardWidth;
+    const tLeft = colLefts[rIdx];
+    const tRight = tLeft + cardWidth;
+    const isTucked = colTucked[rIdx];
+
+    for (let m = 0; m < matchCount; m++) {
+      const tTop = headerZoneHeight + cardTops[rIdx][m];
+      const tBottom = headerZoneHeight + cardBottoms[rIdx][m];
+      const tCenterY = Math.round(headerZoneHeight + cardCenters[rIdx][m]);
+
+      const hasFeeder1 = m * 2 < prevMatchCount;
+      const hasFeeder2 = m * 2 + 1 < prevMatchCount;
+      const f1CenterY = hasFeeder1 ? Math.round(headerZoneHeight + cardCenters[rIdx - 1][m * 2]) : tCenterY;
+      const f2CenterY = hasFeeder2 ? Math.round(headerZoneHeight + cardCenters[rIdx - 1][m * 2 + 1]) : tCenterY;
+
+      if (isTucked && hasFeeder1 && hasFeeder2) {
+        const attachX = Math.round((fRight + tRight) / 2);
+        connectors.push({
+          fromRound: rIdx - 1,
+          fromMatch: m * 2,
+          toRound: rIdx,
+          toMatch: m,
+          slotSide: 'A',
+          x1: fRight,
+          y1: f1CenterY,
+          x2: attachX,
+          y2: tTop,
+          pathD: `M ${fRight} ${f1CenterY} H ${attachX} V ${tTop}`
+        });
+        connectors.push({
+          fromRound: rIdx - 1,
+          fromMatch: m * 2 + 1,
+          toRound: rIdx,
+          toMatch: m,
+          slotSide: 'B',
+          x1: fRight,
+          y1: f2CenterY,
+          x2: attachX,
+          y2: tBottom,
+          pathD: `M ${fRight} ${f2CenterY} H ${attachX} V ${tBottom}`
+        });
+      } else {
+        const midX = Math.round((fRight + tLeft) / 2);
+        if (hasFeeder1) {
+          connectors.push({
+            fromRound: rIdx - 1,
+            fromMatch: m * 2,
+            toRound: rIdx,
+            toMatch: m,
+            slotSide: 'A',
+            x1: fRight,
+            y1: f1CenterY,
+            x2: tLeft,
+            y2: tCenterY,
+            pathD: `M ${fRight} ${f1CenterY} H ${midX} V ${tCenterY} H ${tLeft}`
+          });
+        }
+        if (hasFeeder2) {
+          connectors.push({
+            fromRound: rIdx - 1,
+            fromMatch: m * 2 + 1,
+            toRound: rIdx,
+            toMatch: m,
+            slotSide: 'B',
+            x1: fRight,
+            y1: f2CenterY,
+            x2: tLeft,
+            y2: tCenterY,
+            pathD: `M ${fRight} ${f2CenterY} H ${midX} V ${tCenterY} H ${tLeft}`
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    cardTops,
+    cardBottoms,
+    cardCenters,
+    colLefts,
+    colTucked,
+    headerWidth,
+    headerLefts,
+    headerRows,
+    headerZoneHeight,
+    totalCardsHeight: maxBottom,
+    stageWidth,
+    stageHeight,
+    connectors
+  };
+}
+
+export function formatBracketTeamBowlersLabel(teamObj, fallbackTeamSize = 1) {
+  const rawCount = (teamObj && typeof teamObj.playerCount === 'number' && teamObj.playerCount > 0)
+    ? teamObj.playerCount
+    : ((teamObj && teamObj.bowlDist && Array.isArray(teamObj.bowlDist.perPlayerBowls) && teamObj.bowlDist.perPlayerBowls.length > 0)
+      ? teamObj.bowlDist.perPlayerBowls.length
+      : Math.max(1, Number(fallbackTeamSize) || 1));
+  return `${rawCount} Bowler${rawCount === 1 ? '' : 's'}`;
+}
+
+export function formatBracketSkipName(rawName) {
+  const trimmed = String(rawName || '').trim();
+  if (!trimmed) return '';
+  return trimmed
+    .toLowerCase()
+    .split(/\s+/)
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
+

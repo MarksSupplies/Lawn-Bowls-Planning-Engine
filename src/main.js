@@ -22,6 +22,7 @@ import {
   renderPriorityGreensTable,
   renderMatchCards,
   syncBracketScroll,
+  layoutKnockoutBracketStage,
   updateUI
 } from './ui/renderers.js';
 import {
@@ -55,6 +56,7 @@ import {
   setMatchResult,
   setScoreMetric,
   handleScoreMetricBlur,
+  setBracketMatchOutcome,
   updateBracketMatchScore,
   recordOneEndPlayoffWinner
 } from './actions/appActions.js';
@@ -92,6 +94,7 @@ Object.assign(window, {
   renderMatchCards,
   resetAllAppData,
   setBalancingMode,
+  setBracketMatchOutcome,
   setMatchResult,
   setScheduleView,
   setScoreMetric,
@@ -129,6 +132,10 @@ window.addEventListener('pagehide', () => {
 
 window.addEventListener('beforeunload', () => {
   flushAppStateSync();
+});
+
+window.addEventListener('resize', () => {
+  layoutKnockoutBracketStage();
 });
 
 function attachNativeLifecycleHooks() {

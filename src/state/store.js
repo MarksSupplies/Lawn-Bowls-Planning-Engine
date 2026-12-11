@@ -126,6 +126,12 @@ export function setLastDismissedTieBreakSignature(sig) {
   lastDismissedTieBreakSignature = sig;
 }
 
+export const MAX_ROSTER_NAME_LENGTH = 13;
+
+export function sanitizeRosterEntryName(rawVal) {
+  return String(rawVal || '').slice(0, MAX_ROSTER_NAME_LENGTH);
+}
+
 export function clearMasterRosterNames() {
   masterRoster = Array.from({ length: 160 }, () => ['', '', '', '']);
 }
@@ -246,10 +252,10 @@ export function normalizeLoadedState(rawData) {
   const normalizedRoster = Array.from({ length: 160 }, (_, idx) => {
     const row = Array.isArray(rawData.masterRoster[idx]) ? rawData.masterRoster[idx] : [];
     return [
-      row[0] || '',
-      row[1] || '',
-      row[2] || '',
-      row[3] || ''
+      sanitizeRosterEntryName(row[0]),
+      sanitizeRosterEntryName(row[1]),
+      sanitizeRosterEntryName(row[2]),
+      sanitizeRosterEntryName(row[3])
     ];
   });
 
