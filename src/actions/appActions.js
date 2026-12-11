@@ -490,7 +490,7 @@ export async function exportFullTournamentJSON() {
     const normalized = normalizeLoadedState(rawSnapshot);
     const payload = {
       appName: 'Lawn Bowls Tournament Planner Engine',
-      version: 197,
+      version: 198,
       exportDate: new Date().toISOString(),
       state: normalized ? normalized.state : state,
       priorityGreens: normalized ? normalized.priorityGreens : priorityGreens,
