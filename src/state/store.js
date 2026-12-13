@@ -1,7 +1,8 @@
 import { platformAdapters } from '../platform/adapters.js';
 
-export const STORAGE_KEY = 'lawn_bowls_app_full_state_v198';
+export const STORAGE_KEY = 'lawn_bowls_app_full_state_v199';
 const LEGACY_STORAGE_KEYS = [
+  'lawn_bowls_app_full_state_v198',
   'lawn_bowls_app_full_state_v197',
   'lawn_bowls_app_full_state_v196',
   'lawn_bowls_app_full_state_v195',
@@ -191,7 +192,7 @@ let pendingSaveChain = Promise.resolve(true);
 
 export function buildTournamentSnapshotPayload() {
   return {
-    version: 198,
+    version: 199,
     timestamp: new Date().toISOString(),
     state: state,
     priorityGreens: priorityGreens,

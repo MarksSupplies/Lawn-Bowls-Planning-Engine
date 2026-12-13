@@ -129,6 +129,13 @@ export function isTeamBowlAndBowlerValid(formatKey, playerCount, balancingModeOv
   return true;
 }
 
+export function calculateKnockoutBracketByesCount(activeTeamCount) {
+  if (!Number.isInteger(activeTeamCount) || activeTeamCount < 2) return 0;
+  let bracketSize = 2;
+  while (bracketSize < activeTeamCount) bracketSize *= 2;
+  return bracketSize - activeTeamCount;
+}
+
 export function solveTeamRosterForFormatAndMode(formatKey, totalBowlers, balancingMode, tournamentFormat) {
   const spec = FORMAT_SPECS[formatKey];
   if (!spec || !Number.isInteger(totalBowlers) || totalBowlers < 2) {
@@ -193,11 +200,14 @@ export function solveTeamRosterForFormatAndMode(formatKey, totalBowlers, balanci
       });
     }
 
+    const bracketByesCount = calculateKnockoutBracketByesCount(activeCount);
+
     candidates.push({
       formatKey,
       teams,
       activeTeams: teams.filter(t => !t.isBye),
       byeTeamsCount,
+      bracketByesCount,
       usesByes,
       evenTeamPenalty,
       teamsChangedCount,
@@ -435,6 +445,9 @@ export function solveTeamRosterForFormatAndMode(formatKey, totalBowlers, balanci
         if (a.byeTeamsCount !== b.byeTeamsCount) return a.byeTeamsCount - b.byeTeamsCount;
       } else {
         if (a.changesCount !== b.changesCount) return a.changesCount - b.changesCount;
+        if (!isSectionKnockout && a.bracketByesCount !== b.bracketByesCount) {
+          return a.bracketByesCount - b.bracketByesCount;
+        }
         const aUnevenWithBye = (a.teams.length % 2 !== 0 && a.byeTeamsCount === 1) ? 0 : 1;
         const bUnevenWithBye = (b.teams.length % 2 !== 0 && b.byeTeamsCount === 1) ? 0 : 1;
         if (aUnevenWithBye !== bUnevenWithBye) return aUnevenWithBye - bUnevenWithBye;
@@ -444,6 +457,9 @@ export function solveTeamRosterForFormatAndMode(formatKey, totalBowlers, balanci
       if (isRoundRobin) {
         if (a.evenTeamPenalty !== b.evenTeamPenalty) return a.evenTeamPenalty - b.evenTeamPenalty;
       } else {
+        if (!isSectionKnockout && a.bracketByesCount !== b.bracketByesCount) {
+          return a.bracketByesCount - b.bracketByesCount;
+        }
         const aUnevenWithBye = (a.teams.length % 2 !== 0 && a.byeTeamsCount === 1) ? 0 : 1;
         const bUnevenWithBye = (b.teams.length % 2 !== 0 && b.byeTeamsCount === 1) ? 0 : 1;
         if (aUnevenWithBye !== bUnevenWithBye) return aUnevenWithBye - bUnevenWithBye;
@@ -499,14 +515,29 @@ export function canFormAnyValidTeamsForFormat(formatKey, totalBowlers) {
   return getMaxValidActiveTeamsForFormat(formatKey, totalBowlers) > 0;
 }
 
+export function calculateRoundRobinMinRepeatOpponents(activeTeamCount, totalRounds) {
+  const safeRounds = Math.max(1, parseInt(totalRounds, 10) || 1);
+  if (!Number.isInteger(activeTeamCount) || activeTeamCount <= 1) return safeRounds;
+  return Math.max(0, safeRounds - (activeTeamCount - 1));
+}
+
 export function resolveBestFitSelection() {
   const totalBowlers = state.totalBowlers;
   const tournamentFormat = state.selectedTournamentFormat || 'roundRobin';
   const balancingMode = state.balancingMode || 'optimizeTeamNumbers';
   const minActiveTeams = getMinimumActiveTeamsRequired();
-  const applyRinkShortageCheck = (
+  const totalRounds = Math.max(1, parseInt(state.selectedRounds, 10) || 3);
+  const applyRoundRobinOptimizeBestFitPriority = (
     tournamentFormat === 'roundRobin' &&
     balancingMode === 'optimizeTeamNumbers'
+  );
+  const applyKnockoutOptimizeBracketByesFirst = (
+    tournamentFormat === 'knockout' &&
+    balancingMode === 'optimizeTeamNumbers'
+  );
+  const applyKnockoutStandardByesSecondPriority = (
+    tournamentFormat === 'knockout' &&
+    balancingMode === 'byes'
   );
 
   const validSolutions = [];
@@ -515,13 +546,28 @@ export function resolveBestFitSelection() {
     const sol = solveTeamRosterForFormatAndMode(cand.key, totalBowlers, balancingMode, tournamentFormat);
     if (sol && sol.activeTeams.length >= minActiveTeams) {
       const byeBiasPenalty = (balancingMode === 'byes' && sol.usesByes) ? -0.5 : 0;
-      const rinkShortageByeSlots = applyRinkShortageCheck
+      const rinkShortageByeSlots = applyRoundRobinOptimizeBestFitPriority
         ? estimateRoundRobinRinkShortageByeSlots(sol)
+        : 0;
+      const rosterByesCount = sol.byeTeamsCount || 0;
+      const repeatOpponentsCount = applyRoundRobinOptimizeBestFitPriority
+        ? calculateRoundRobinMinRepeatOpponents(sol.activeTeams.length, totalRounds)
+        : 0;
+      const teamsChangedCount = sol.teamsChangedCount ?? 0;
+      const hasFiveBowlerTeam = sol.activeTeams.some(t => t.playerCount === 5) ? 1 : 0;
+      const bracketByesCount = (applyKnockoutOptimizeBracketByesFirst || applyKnockoutStandardByesSecondPriority)
+        ? calculateKnockoutBracketByesCount(sol.activeTeams.length)
         : 0;
       validSolutions.push({
         ...cand,
         solution: sol,
         rinkShortageByeSlots,
+        rosterByesCount,
+        repeatOpponentsCount,
+        teamsChangedCount,
+        hasFiveBowlerTeam,
+        avoidSinglesPenalty: 0,
+        bracketByesCount,
         effectiveChangesScore: sol.changesCount + byeBiasPenalty
       });
     }
@@ -529,12 +575,56 @@ export function resolveBestFitSelection() {
 
   if (validSolutions.length === 0) return null;
 
+  if (applyRoundRobinOptimizeBestFitPriority) {
+    for (const item of validSolutions) {
+      if (item.key === 'singles') {
+        const hasTeamFormatWithinTwoChanges = validSolutions.some(other =>
+          other.key !== 'singles' &&
+          other.rinkShortageByeSlots === item.rinkShortageByeSlots &&
+          other.rosterByesCount === item.rosterByesCount &&
+          other.teamsChangedCount <= 2
+        );
+        if (hasTeamFormatWithinTwoChanges) {
+          item.avoidSinglesPenalty = 1;
+        }
+      }
+    }
+  }
+
   validSolutions.sort((a, b) => {
-    if (applyRinkShortageCheck && a.rinkShortageByeSlots !== b.rinkShortageByeSlots) {
-      return a.rinkShortageByeSlots - b.rinkShortageByeSlots;
+    if (applyRoundRobinOptimizeBestFitPriority) {
+      if (a.rinkShortageByeSlots !== b.rinkShortageByeSlots) {
+        return a.rinkShortageByeSlots - b.rinkShortageByeSlots;
+      }
+      if (a.rosterByesCount !== b.rosterByesCount) {
+        return a.rosterByesCount - b.rosterByesCount;
+      }
+      if (a.avoidSinglesPenalty !== b.avoidSinglesPenalty) {
+        return a.avoidSinglesPenalty - b.avoidSinglesPenalty;
+      }
+      if (a.repeatOpponentsCount !== b.repeatOpponentsCount) {
+        return a.repeatOpponentsCount - b.repeatOpponentsCount;
+      }
+      if (a.teamsChangedCount !== b.teamsChangedCount) {
+        return a.teamsChangedCount - b.teamsChangedCount;
+      }
+      if (a.hasFiveBowlerTeam !== b.hasFiveBowlerTeam) {
+        return a.hasFiveBowlerTeam - b.hasFiveBowlerTeam;
+      }
+      if (b.spec.targetTeamSize !== a.spec.targetTeamSize) {
+        return b.spec.targetTeamSize - a.spec.targetTeamSize;
+      }
+      return a.priorityRank - b.priorityRank;
+    }
+
+    if (applyKnockoutOptimizeBracketByesFirst && a.bracketByesCount !== b.bracketByesCount) {
+      return a.bracketByesCount - b.bracketByesCount;
     }
     if (a.effectiveChangesScore !== b.effectiveChangesScore) return a.effectiveChangesScore - b.effectiveChangesScore;
     if (a.solution.changesCount !== b.solution.changesCount) return a.solution.changesCount - b.solution.changesCount;
+    if (applyKnockoutStandardByesSecondPriority && a.bracketByesCount !== b.bracketByesCount) {
+      return a.bracketByesCount - b.bracketByesCount;
+    }
     if (b.spec.targetTeamSize !== a.spec.targetTeamSize) return b.spec.targetTeamSize - a.spec.targetTeamSize;
     return a.priorityRank - b.priorityRank;
   });

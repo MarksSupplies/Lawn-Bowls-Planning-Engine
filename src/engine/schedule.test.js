@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   state,
+  priorityGreens,
   MAX_ROSTER_NAME_LENGTH,
   sanitizeRosterEntryName,
   normalizeLoadedState
@@ -17,6 +18,12 @@ import {
   formatBracketSkipName,
   computeEqualizedMatchCardHeights
 } from './schedule.js';
+import {
+  calculateKnockoutBracketByesCount,
+  calculateRoundRobinMinRepeatOpponents,
+  solveTeamRosterForFormatAndMode,
+  resolveBestFitSelection
+} from './rules.js';
 
 test('buildPendingSectionQualifierPlaceholders builds section-ordered TBD slots', () => {
   const sectionsStandings = [
@@ -274,5 +281,177 @@ test('computeEqualizedMatchCardHeights equalizes all match cards to largest card
   // The champions card remains its natural 52px
   assert.deepEqual(equalized[3], [52]);
 });
+
+test('calculateKnockoutBracketByesCount computes power-of-2 padding byes accurately', () => {
+  assert.equal(calculateKnockoutBracketByesCount(2), 0);
+  assert.equal(calculateKnockoutBracketByesCount(3), 1);
+  assert.equal(calculateKnockoutBracketByesCount(4), 0);
+  assert.equal(calculateKnockoutBracketByesCount(5), 3);
+  assert.equal(calculateKnockoutBracketByesCount(7), 1);
+  assert.equal(calculateKnockoutBracketByesCount(8), 0);
+  assert.equal(calculateKnockoutBracketByesCount(10), 6);
+  assert.equal(calculateKnockoutBracketByesCount(16), 0);
+});
+
+test('Knockout Brackets with Optimize Teams prioritizes minimum Bracket Byes', () => {
+  const prevTotal = state.totalBowlers;
+  const prevTournamentFormat = state.selectedTournamentFormat;
+  const prevLife = state.selectedLifeSystem;
+  const prevMode = state.balancingMode;
+  try {
+    state.selectedTournamentFormat = 'knockout';
+    state.selectedLifeSystem = 'singleLife';
+
+    // 30 bowlers, Fours: Optimize Teams selects 8 teams (0 Bracket Byes) instead of 7 teams (1 Bracket Bye)
+    const foursOpt30 = solveTeamRosterForFormatAndMode('fours', 30, 'optimizeTeamNumbers', 'knockout');
+    assert.equal(foursOpt30.activeTeams.length, 8);
+    assert.equal(foursOpt30.bracketByesCount, 0);
+    assert.deepEqual(foursOpt30.activeTeams.map(t => t.playerCount), [4, 4, 4, 4, 4, 4, 3, 3]);
+
+    // 30 bowlers, 3 Bowl Triples: Optimize Teams selects 8 teams (0 Bracket Byes), while Standard Byes keeps 10 teams (6 Bracket Byes)
+    const triplesOpt30 = solveTeamRosterForFormatAndMode('threeBowlTriples', 30, 'optimizeTeamNumbers', 'knockout');
+    assert.equal(triplesOpt30.activeTeams.length, 8);
+    assert.equal(triplesOpt30.bracketByesCount, 0);
+
+    const triplesStd30 = solveTeamRosterForFormatAndMode('threeBowlTriples', 30, 'byes', 'knockout');
+    assert.equal(triplesStd30.activeTeams.length, 10);
+    assert.equal(calculateKnockoutBracketByesCount(triplesStd30.activeTeams.length), 6);
+
+    // 17 bowlers, Fours: Optimize Teams forms 4 teams [5, 4, 4, 4] (0 Bracket Byes)
+    const foursOpt17 = solveTeamRosterForFormatAndMode('fours', 17, 'optimizeTeamNumbers', 'knockout');
+    assert.equal(foursOpt17.activeTeams.length, 4);
+    assert.equal(foursOpt17.bracketByesCount, 0);
+
+    // 30 bowlers, Best Fit + Optimize Teams in Knockout selects Fours (0 Bracket Byes, fewest changes among 0-bye options)
+    state.totalBowlers = 30;
+    state.balancingMode = 'optimizeTeamNumbers';
+    const bestFit30 = resolveBestFitSelection();
+    assert.equal(bestFit30.key, 'fours');
+    assert.equal(bestFit30.bracketByesCount, 0);
+    assert.equal(bestFit30.solution.activeTeams.length, 8);
+
+    // Knockout + Standard Byes + Best Fit: 1st priority = minimum team changes, 2nd priority = minimum Bracket Byes
+    state.balancingMode = 'byes';
+
+    // 30 bowlers: Pairs (0 changes, 1 Bracket Bye) beats Triples (0 changes, 6 Bracket Byes) and Fours (2 changes, 0 Bracket Byes)
+    state.totalBowlers = 30;
+    const stdBestFit30 = resolveBestFitSelection();
+    assert.equal(stdBestFit30.key, 'twoBowlPairs');
+    assert.equal(stdBestFit30.solution.changesCount, 0);
+    assert.equal(stdBestFit30.bracketByesCount, 1);
+
+    // 24 bowlers: 3 Bowl Triples (0 changes, 0 Bracket Byes) beats Fours (0 changes, 2 Bracket Byes)
+    state.totalBowlers = 24;
+    const stdBestFit24 = resolveBestFitSelection();
+    assert.equal(stdBestFit24.key, 'threeBowlTriples');
+    assert.equal(stdBestFit24.solution.changesCount, 0);
+    assert.equal(stdBestFit24.bracketByesCount, 0);
+
+    // 12 bowlers: 3 Bowl Triples (0 changes, 0 Bracket Byes) beats Fours (0 changes, 1 Bracket Bye)
+    state.totalBowlers = 12;
+    const stdBestFit12 = resolveBestFitSelection();
+    assert.equal(stdBestFit12.key, 'threeBowlTriples');
+    assert.equal(stdBestFit12.solution.changesCount, 0);
+    assert.equal(stdBestFit12.bracketByesCount, 0);
+  } finally {
+    state.totalBowlers = prevTotal;
+    state.selectedTournamentFormat = prevTournamentFormat;
+    state.selectedLifeSystem = prevLife;
+    state.balancingMode = prevMode;
+  }
+});
+
+test('calculateRoundRobinMinRepeatOpponents computes minimum repeat games per team', () => {
+  assert.equal(calculateRoundRobinMinRepeatOpponents(4, 3), 0);
+  assert.equal(calculateRoundRobinMinRepeatOpponents(2, 3), 2);
+  assert.equal(calculateRoundRobinMinRepeatOpponents(4, 4), 1);
+  assert.equal(calculateRoundRobinMinRepeatOpponents(6, 5), 0);
+});
+
+test('Round Robin with Best Fit and Optimize Teams follows 8-step priority order', () => {
+  const prevTotal = state.totalBowlers;
+  const prevTournamentFormat = state.selectedTournamentFormat;
+  const prevMode = state.balancingMode;
+  const prevRounds = state.selectedRounds;
+  const prevEndRink0 = priorityGreens[0].endRink;
+  try {
+    state.selectedTournamentFormat = 'roundRobin';
+    state.balancingMode = 'optimizeTeamNumbers';
+    state.selectedRounds = 3;
+    priorityGreens[0].endRink = 8;
+
+    // 10 bowlers on 8 rinks: avoids Singles via <= 2 altered teams -> 2 Bowl Triples (4 teams, 0 byes, 0 repeats)
+    state.totalBowlers = 10;
+    const bf10R8 = resolveBestFitSelection();
+    assert.equal(bf10R8.key, 'twoBowlTriples');
+    assert.equal(bf10R8.rosterByesCount, 0);
+    assert.equal(bf10R8.repeatOpponentsCount, 0);
+
+    // 10 bowlers on 4 rinks: 0 roster byes beats 3 Bowl Triples (1 roster bye)
+    priorityGreens[0].endRink = 4;
+    const bf10R4 = resolveBestFitSelection();
+    assert.equal(bf10R4.key, 'twoBowlTriples');
+    assert.equal(bf10R4.rosterByesCount, 0);
+
+    // 14 bowlers on 8 rinks: avoids Singles -> 2 Bowl Fours (4 teams, 2 altered)
+    priorityGreens[0].endRink = 8;
+    state.totalBowlers = 14;
+    const bf14 = resolveBestFitSelection();
+    assert.equal(bf14.key, 'fours');
+    assert.equal(bf14.solution.activeTeams.length, 4);
+
+    // 8 & 9 bowlers on 8 rinks, 3 rounds: avoids 2-team Fours rematches -> 4 Bowl Pairs (4 teams, 0 repeats)
+    state.totalBowlers = 8;
+    const bf8 = resolveBestFitSelection();
+    assert.equal(bf8.key, 'twoBowlPairs');
+    assert.equal(bf8.repeatOpponentsCount, 0);
+
+    state.totalBowlers = 9;
+    const bf9 = resolveBestFitSelection();
+    assert.equal(bf9.key, 'twoBowlPairs');
+    assert.equal(bf9.repeatOpponentsCount, 0);
+
+    // 15 bowlers, 4 rounds: 4 Bowl Pairs (6 teams, 0 repeats) beats Fours (4 teams, 1 repeat)
+    state.selectedRounds = 4;
+    state.totalBowlers = 15;
+    const bf15R4 = resolveBestFitSelection();
+    assert.equal(bf15R4.key, 'twoBowlPairs');
+    assert.equal(bf15R4.repeatOpponentsCount, 0);
+
+    // 17 & 25 bowlers, 3 rounds, 8 rinks: avoids 5-bowler Fours teams when standard-cap formats tie
+    state.selectedRounds = 3;
+    state.totalBowlers = 17;
+    const bf17 = resolveBestFitSelection();
+    assert.equal(bf17.key, 'twoBowlTriples');
+    assert.equal(bf17.hasFiveBowlerTeam, 0);
+
+    state.totalBowlers = 25;
+    const bf25 = resolveBestFitSelection();
+    assert.equal(bf25.key, 'threeBowlTriples');
+    assert.equal(bf25.hasFiveBowlerTeam, 0);
+
+    // 33 bowlers on 4 rinks: keeps 5-bowler Fours (8 teams = 4 matches) to avoid rink-shortage byes
+    priorityGreens[0].endRink = 4;
+    state.totalBowlers = 33;
+    const bf33R4 = resolveBestFitSelection();
+    assert.equal(bf33R4.key, 'fours');
+    assert.equal(bf33R4.rinkShortageByeSlots, 0);
+    assert.equal(bf33R4.hasFiveBowlerTeam, 1);
+
+    // 33 bowlers on 8 rinks: sufficient rinks -> avoids 5-bowler team via 4 Bowl Pairs
+    priorityGreens[0].endRink = 8;
+    const bf33R8 = resolveBestFitSelection();
+    assert.equal(bf33R8.key, 'twoBowlPairs');
+    assert.equal(bf33R8.rinkShortageByeSlots, 0);
+    assert.equal(bf33R8.hasFiveBowlerTeam, 0);
+  } finally {
+    state.totalBowlers = prevTotal;
+    state.selectedTournamentFormat = prevTournamentFormat;
+    state.balancingMode = prevMode;
+    state.selectedRounds = prevRounds;
+    priorityGreens[0].endRink = prevEndRink0;
+  }
+});
+
 
 
