@@ -1,7 +1,8 @@
 import { platformAdapters } from '../platform/adapters.js';
 
-export const STORAGE_KEY = 'lawn_bowls_app_full_state_v199';
+export const STORAGE_KEY = 'lawn_bowls_app_full_state_v200';
 const LEGACY_STORAGE_KEYS = [
+  'lawn_bowls_app_full_state_v199',
   'lawn_bowls_app_full_state_v198',
   'lawn_bowls_app_full_state_v197',
   'lawn_bowls_app_full_state_v196',
@@ -192,7 +193,7 @@ let pendingSaveChain = Promise.resolve(true);
 
 export function buildTournamentSnapshotPayload() {
   return {
-    version: 199,
+    version: 200,
     timestamp: new Date().toISOString(),
     state: state,
     priorityGreens: priorityGreens,
@@ -243,6 +244,7 @@ export function normalizeLoadedState(rawData) {
   const normalizedState = {
     ...defaultState,
     ...rawData.state,
+    selectedSectionSize: rawData.state.selectedSectionSize === '1' ? '2' : (rawData.state.selectedSectionSize || defaultState.selectedSectionSize),
     tieBreakPriorityOrder: normalizeTieBreakPriorityOrder(rawData.state.tieBreakPriorityOrder),
     tournamentName: rawData.state.tournamentName || getDefaultTournamentName()
   };
@@ -346,7 +348,7 @@ export function syncFormInputsFromState() {
   const tFormatEl = document.getElementById('tournamentFormatSelect');
   if (tFormatEl) tFormatEl.value = state.selectedTournamentFormat || 'roundRobin';
   const sSizeEl = document.getElementById('sectionSizeSelect');
-  if (sSizeEl) sSizeEl.value = state.selectedSectionSize || 'bestMatch';
+  if (sSizeEl) sSizeEl.value = (state.selectedSectionSize === '1' ? '2' : state.selectedSectionSize) || 'bestMatch';
   const sQualEl = document.getElementById('sectionQualifyingSelect');
   if (sQualEl) sQualEl.value = state.selectedSectionQualifying || 'top2';
   const lifeSysEl = document.getElementById('lifeSystemSelect');

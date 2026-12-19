@@ -23,7 +23,9 @@ import {
   getTeamLabel,
   parseTeamIndexFromLabel,
   formatDurationString,
-  getTeamFormatMinutesPerEnd
+  getTeamFormatMinutesPerEnd,
+  estimateKnockoutRinkUsage,
+  estimateSectionKnockoutRinkUsage
 } from "../engine/rules.js";
 import {
   generateSchedule,
@@ -33,6 +35,7 @@ import {
   getAvailablePriorityRinkSlots,
   generateSectionPlayScheduleData,
   getBracketSeedingOrderForSize,
+  computeKnockoutStageScheduleData,
   buildKnockoutBracketTeamScheduleMap,
   calculateKnockoutTeamDistribution,
   getMatchScoreRecord,
@@ -47,7 +50,8 @@ import {
   isBracketByeSlot,
   computeKnockoutBracketLayout,
   formatBracketTeamBowlersLabel,
-  formatBracketSkipName
+  formatBracketSkipName,
+  buildDoubleEliminationLosersRounds
 } from "../engine/schedule.js";
 import {
   syncTournamentRuleWarningModal,
@@ -1168,31 +1172,35 @@ export function buildSectionPlayTeamScorecardHTML(teamLabel, teamGames) {
   for (let idx = 0; idx < matchCount; idx++) {
     const m = idx + 1;
     const gameInfo = teamGames[idx];
-    const isByeGame = !!(gameInfo && gameInfo.isBye);
-    const greenRinkDisplay = isByeGame ? 'BYE' : (gameInfo ? `${gameInfo.green}${gameInfo.rink}` : '--');
-    const oppositionDisplay = isByeGame ? 'BYE' : (gameInfo && gameInfo.opponent ? `${gameInfo.opponent}` : '--');
+    const isWaveBye = !!(gameInfo && gameInfo.isWaveBye);
+    const isByeGame = !!(gameInfo && gameInfo.isBye && !isWaveBye);
+    const isRowDisabled = isByeGame || isWaveBye;
+    const greenRinkDisplay = (isByeGame || isWaveBye) ? 'BYE' : (gameInfo ? `${gameInfo.green}${gameInfo.rink}` : '--');
+    const oppositionDisplay = isWaveBye
+      ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-extrabold text-[9px] sm:text-[10px]">WAVE BYE</span>'
+      : (isByeGame ? 'BYE' : (gameInfo && gameInfo.opponent ? `${gameInfo.opponent}` : '--'));
 
     const storedMatchData = (matchResultStore[storeKeyPrefix] && matchResultStore[storeKeyPrefix][m]) || { outcome: '', ends: '', ptsFor: '', ptsAgainst: '' };
-    const currentVal = isByeGame ? 'W' : (storedMatchData.outcome || '');
-    const endsVal = isByeGame ? '0' : (storedMatchData.ends || '');
-    const ptsForVal = isByeGame ? '0' : (storedMatchData.ptsFor || '');
-    const ptsAgstVal = isByeGame ? '0' : (storedMatchData.ptsAgainst || '');
+    const currentVal = isWaveBye ? '' : (isByeGame ? 'W' : (storedMatchData.outcome || ''));
+    const endsVal = isWaveBye ? '' : (isByeGame ? '0' : (storedMatchData.ends || ''));
+    const ptsForVal = isWaveBye ? '' : (isByeGame ? '0' : (storedMatchData.ptsFor || ''));
+    const ptsAgstVal = isWaveBye ? '' : (isByeGame ? '0' : (storedMatchData.ptsAgainst || ''));
 
-    if (currentVal) {
+    if (!isWaveBye && currentVal) {
       hasOutcomes = true;
       if (currentVal === 'W') sumMatchPts += winPoints;
       else if (currentVal === 'D') sumMatchPts += drawPoints;
     }
 
-    if (endsVal !== '') {
+    if (!isWaveBye && endsVal !== '') {
       sumEnds += parseInt(endsVal, 10) || 0;
       hasEnds = true;
     }
-    if (ptsForVal !== '') {
+    if (!isWaveBye && ptsForVal !== '') {
       sumPtsFor += parseInt(ptsForVal, 10) || 0;
       hasPtsFor = true;
     }
-    if (ptsAgstVal !== '') {
+    if (!isWaveBye && ptsAgstVal !== '') {
       sumPtsAgst += parseInt(ptsAgstVal, 10) || 0;
       hasPtsAgst = true;
     }
@@ -1210,15 +1218,15 @@ export function buildSectionPlayTeamScorecardHTML(teamLabel, teamGames) {
     const safeLabel = storeKeyPrefix.replace(/\s+/g, '_');
 
     rowsHTML += `
-      <tr>
-        <td class="p-0.5 sm:p-1 border-r border-slate-100 font-semibold bg-slate-50 text-[10px] sm:text-xs">${m}</td>
-        <td class="p-0.5 sm:p-1 border-r border-slate-100 font-extrabold text-emerald-700 text-[10px] sm:text-xs">${greenRinkDisplay}</td>
+      <tr class="${isWaveBye ? 'bg-amber-50/70' : ''}">
+        <td class="p-0.5 sm:p-1 border-r border-slate-100 font-semibold ${isWaveBye ? 'bg-amber-100/70 text-amber-900' : 'bg-slate-50'} text-[10px] sm:text-xs">${m}</td>
+        <td class="p-0.5 sm:p-1 border-r border-slate-100 font-extrabold ${isWaveBye ? 'text-amber-800' : 'text-emerald-700'} text-[10px] sm:text-xs">${greenRinkDisplay}</td>
         <td class="p-0.5 sm:p-1 border-r border-slate-100 font-bold text-slate-800 text-[10px] sm:text-xs leading-tight whitespace-nowrap">${oppositionDisplay}</td>
         <td class="p-0.5 sm:p-1 border-r border-slate-100">
           <div class="inline-flex items-center space-x-0.5 sm:space-x-1 justify-center">
-            <button type="button" ${isByeGame ? 'disabled' : `onclick="setMatchResult('${storeKeyPrefix}', ${m}, 'W')"`} class="w-4 h-5 sm:w-6 sm:h-6 rounded text-[9px] sm:text-xs transition ${wClass} ${isByeGame ? 'cursor-default' : ''}">W</button>
-            <button type="button" ${isByeGame ? 'disabled' : `onclick="setMatchResult('${storeKeyPrefix}', ${m}, 'D')"`} class="w-4 h-5 sm:w-6 sm:h-6 rounded text-[9px] sm:text-xs transition ${dClass} ${isByeGame ? 'opacity-50 cursor-not-allowed' : ''}">D</button>
-            <button type="button" ${isByeGame ? 'disabled' : `onclick="setMatchResult('${storeKeyPrefix}', ${m}, 'L')"`} class="w-4 h-5 sm:w-6 sm:h-6 rounded text-[9px] sm:text-xs transition ${lClass} ${isByeGame ? 'opacity-50 cursor-not-allowed' : ''}">L</button>
+            <button type="button" ${isRowDisabled ? 'disabled' : `onclick="setMatchResult('${storeKeyPrefix}', ${m}, 'W')"`} class="w-4 h-5 sm:w-6 sm:h-6 rounded text-[9px] sm:text-xs transition ${wClass} ${isWaveBye ? 'opacity-40 cursor-not-allowed hover:bg-slate-100 hover:text-slate-500' : (isByeGame ? 'cursor-default' : '')}">W</button>
+            <button type="button" ${isRowDisabled ? 'disabled' : `onclick="setMatchResult('${storeKeyPrefix}', ${m}, 'D')"`} class="w-4 h-5 sm:w-6 sm:h-6 rounded text-[9px] sm:text-xs transition ${dClass} ${isRowDisabled ? 'opacity-40 cursor-not-allowed hover:bg-slate-100 hover:text-slate-500' : ''}">D</button>
+            <button type="button" ${isRowDisabled ? 'disabled' : `onclick="setMatchResult('${storeKeyPrefix}', ${m}, 'L')"`} class="w-4 h-5 sm:w-6 sm:h-6 rounded text-[9px] sm:text-xs transition ${lClass} ${isRowDisabled ? 'opacity-40 cursor-not-allowed hover:bg-slate-100 hover:text-slate-500' : ''}">L</button>
           </div>
         </td>
         <td class="p-0.5 sm:p-1 border-r border-slate-100">
@@ -1226,9 +1234,9 @@ export function buildSectionPlayTeamScorecardHTML(teamLabel, teamGames) {
             id="scorecard_input_${safeLabel}_${m}_ends"
             data-team="${storeKeyPrefix}" data-match="${m}" data-field="ends" data-col="0" data-max-matches="${matchCount}"
             value="${endsVal}"
-            placeholder="0"
-            ${isByeGame ? 'readonly' : `oninput="setScoreMetric('${storeKeyPrefix}', ${m}, 'ends', this.value)" onblur="handleScoreMetricBlur('${storeKeyPrefix}')"`}
-            class="scorecard-nav-input w-full text-center ${isByeGame ? 'bg-slate-100 text-slate-600 cursor-default' : 'bg-slate-50 text-slate-800 focus:bg-white focus:border-bowls-700'} border border-slate-200 rounded py-0.5 text-[10px] sm:text-xs font-bold outline-none transition"
+            placeholder="${isWaveBye ? '--' : '0'}"
+            ${isRowDisabled ? 'readonly disabled' : `oninput="setScoreMetric('${storeKeyPrefix}', ${m}, 'ends', this.value)" onblur="handleScoreMetricBlur('${storeKeyPrefix}')"`}
+            class="scorecard-nav-input w-full text-center ${isWaveBye ? 'bg-slate-100 text-slate-400 cursor-not-allowed' : (isByeGame ? 'bg-slate-100 text-slate-600 cursor-default' : 'bg-slate-50 text-slate-800 focus:bg-white focus:border-bowls-700')} border border-slate-200 rounded py-0.5 text-[10px] sm:text-xs font-bold outline-none transition"
           />
         </td>
         <td class="p-0.5 sm:p-1 border-r border-slate-100">
@@ -1236,9 +1244,9 @@ export function buildSectionPlayTeamScorecardHTML(teamLabel, teamGames) {
             id="scorecard_input_${safeLabel}_${m}_ptsFor"
             data-team="${storeKeyPrefix}" data-match="${m}" data-field="ptsFor" data-col="1" data-max-matches="${matchCount}"
             value="${ptsForVal}"
-            placeholder="0"
-            ${isByeGame ? 'readonly' : `oninput="setScoreMetric('${storeKeyPrefix}', ${m}, 'ptsFor', this.value)" onblur="handleScoreMetricBlur('${storeKeyPrefix}')"`}
-            class="scorecard-nav-input w-full text-center ${isByeGame ? 'bg-slate-100 text-slate-600 cursor-default' : 'bg-slate-50 text-slate-800 focus:bg-white focus:border-bowls-700'} border border-slate-200 rounded py-0.5 text-[10px] sm:text-xs font-bold outline-none transition"
+            placeholder="${isWaveBye ? '--' : '0'}"
+            ${isRowDisabled ? 'readonly disabled' : `oninput="setScoreMetric('${storeKeyPrefix}', ${m}, 'ptsFor', this.value)" onblur="handleScoreMetricBlur('${storeKeyPrefix}')"`}
+            class="scorecard-nav-input w-full text-center ${isWaveBye ? 'bg-slate-100 text-slate-400 cursor-not-allowed' : (isByeGame ? 'bg-slate-100 text-slate-600 cursor-default' : 'bg-slate-50 text-slate-800 focus:bg-white focus:border-bowls-700')} border border-slate-200 rounded py-0.5 text-[10px] sm:text-xs font-bold outline-none transition"
           />
         </td>
         <td class="p-0.5 sm:p-1">
@@ -1246,9 +1254,9 @@ export function buildSectionPlayTeamScorecardHTML(teamLabel, teamGames) {
             id="scorecard_input_${safeLabel}_${m}_ptsAgainst"
             data-team="${storeKeyPrefix}" data-match="${m}" data-field="ptsAgainst" data-col="2" data-max-matches="${matchCount}"
             value="${ptsAgstVal}"
-            placeholder="0"
-            ${isByeGame ? 'readonly' : `oninput="setScoreMetric('${storeKeyPrefix}', ${m}, 'ptsAgainst', this.value)" onblur="handleScoreMetricBlur('${storeKeyPrefix}')"`}
-            class="scorecard-nav-input w-full text-center ${isByeGame ? 'bg-slate-100 text-slate-600 cursor-default' : 'bg-slate-50 text-slate-800 focus:bg-white focus:border-bowls-700'} border border-slate-200 rounded py-0.5 text-[10px] sm:text-xs font-bold outline-none transition"
+            placeholder="${isWaveBye ? '--' : '0'}"
+            ${isRowDisabled ? 'readonly disabled' : `oninput="setScoreMetric('${storeKeyPrefix}', ${m}, 'ptsAgainst', this.value)" onblur="handleScoreMetricBlur('${storeKeyPrefix}')"`}
+            class="scorecard-nav-input w-full text-center ${isWaveBye ? 'bg-slate-100 text-slate-400 cursor-not-allowed' : (isByeGame ? 'bg-slate-100 text-slate-600 cursor-default' : 'bg-slate-50 text-slate-800 focus:bg-white focus:border-bowls-700')} border border-slate-200 rounded py-0.5 text-[10px] sm:text-xs font-bold outline-none transition"
           />
         </td>
       </tr>
@@ -1398,7 +1406,7 @@ export function renderSectionPlayScorecards() {
   attachScorecardKeyboardNav();
 }
 
-export function buildKnockoutBracketTeamScorecardHTML(teamLabel, totalRounds, teamRoundInfo, roundNames = []) {
+export function buildKnockoutBracketTeamScorecardHTML(teamLabel, totalRounds, teamRoundInfo, roundNames = [], scorePrefix = 'KO_SC_') {
   let rowsHTML = '';
   let sumEnds = 0;
   let sumPtsFor = 0;
@@ -1419,31 +1427,38 @@ export function buildKnockoutBracketTeamScorecardHTML(teamLabel, totalRounds, te
     drawPoints = 1;
   }
 
-  const storeKeyPrefix = `KO_SC_${teamLabel}`;
+  const storeKeyPrefix = `${scorePrefix}${teamLabel}`;
 
   for (let m = 1; m <= totalRounds; m++) {
     const roundInfo = teamRoundInfo && teamRoundInfo[m] ? teamRoundInfo[m] : null;
+    const isWaveBye = !!(roundInfo && roundInfo.isWaveBye);
     const roundTitle = (roundInfo && roundInfo.resolvedRoundLabel) || roundNames[m - 1] || `${m}`;
-    const slotDisplay = roundInfo ? (roundInfo.status === 'BYE' ? 'BYE' : roundTitle) : roundTitle;
+    const slotLabelText = roundInfo ? (roundInfo.status === 'BYE' ? 'BYE' : roundTitle) : roundTitle;
+    const waveSubHTML = (!isWaveBye && roundInfo && roundInfo.waveNumber && roundInfo.status !== 'BYE')
+      ? `<div class="text-[8px] font-bold text-slate-500 leading-tight mt-0.5">Wave ${roundInfo.waveNumber}${roundInfo.green && roundInfo.rink ? ` • ${roundInfo.green}${roundInfo.rink}` : ''}</div>`
+      : '';
+    const slotDisplay = isWaveBye
+      ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-extrabold text-[9px] sm:text-[10px] whitespace-nowrap">WAVE BYE</span>'
+      : `<div>${slotLabelText}</div>${waveSubHTML}`;
 
     const matchData = (matchResultStore[storeKeyPrefix] && matchResultStore[storeKeyPrefix][m]) || { outcome: '', ends: '', ptsFor: '', ptsAgainst: '' };
-    const currentVal = matchData.outcome || '';
+    const currentVal = isWaveBye ? '' : (matchData.outcome || '');
 
-    if (currentVal) {
+    if (!isWaveBye && currentVal) {
       hasOutcomes = true;
       if (currentVal === 'W') sumMatchPts += winPoints;
       else if (currentVal === 'D') sumMatchPts += drawPoints;
     }
 
-    if (matchData.ends !== '') {
+    if (!isWaveBye && matchData.ends !== '') {
       sumEnds += parseInt(matchData.ends, 10) || 0;
       hasEnds = true;
     }
-    if (matchData.ptsFor !== '') {
+    if (!isWaveBye && matchData.ptsFor !== '') {
       sumPtsFor += parseInt(matchData.ptsFor, 10) || 0;
       hasPtsFor = true;
     }
-    if (matchData.ptsAgainst !== '') {
+    if (!isWaveBye && matchData.ptsAgainst !== '') {
       sumPtsAgst += parseInt(matchData.ptsAgainst, 10) || 0;
       hasPtsAgst = true;
     }
@@ -1461,44 +1476,44 @@ export function buildKnockoutBracketTeamScorecardHTML(teamLabel, totalRounds, te
     const safeLabel = storeKeyPrefix.replace(/\s+/g, '_');
 
     rowsHTML += `
-      <tr>
-        <td class="p-0.5 sm:p-1 border-r border-slate-100 font-semibold bg-slate-50 text-[10px] sm:text-xs">${m}</td>
-        <td class="p-0.5 sm:p-1 border-r border-slate-100 font-extrabold text-emerald-700 text-[9px] sm:text-[11px] leading-tight">${slotDisplay}</td>
+      <tr class="${isWaveBye ? 'bg-amber-50/70' : ''}">
+        <td class="p-0.5 sm:p-1 border-r border-slate-100 font-semibold ${isWaveBye ? 'bg-amber-100/70 text-amber-900' : 'bg-slate-50'} text-[10px] sm:text-xs">${m}</td>
+        <td class="p-0.5 sm:p-1 border-r border-slate-100 font-extrabold ${isWaveBye ? 'text-amber-800' : 'text-emerald-700'} text-[9px] sm:text-[11px] leading-tight">${slotDisplay}</td>
         <td class="p-0.5 sm:p-1 border-r border-slate-100">
           <div class="inline-flex items-center space-x-0.5 sm:space-x-1 justify-center">
-            <button type="button" onclick="setMatchResult('${storeKeyPrefix}', ${m}, 'W')" class="w-4 h-5 sm:w-6 sm:h-6 rounded text-[9px] sm:text-xs transition ${wClass}">W</button>
-            <button type="button" onclick="setMatchResult('${storeKeyPrefix}', ${m}, 'D')" class="w-4 h-5 sm:w-6 sm:h-6 rounded text-[9px] sm:text-xs transition ${dClass}">D</button>
-            <button type="button" onclick="setMatchResult('${storeKeyPrefix}', ${m}, 'L')" class="w-4 h-5 sm:w-6 sm:h-6 rounded text-[9px] sm:text-xs transition ${lClass}">L</button>
+            <button type="button" ${isWaveBye ? 'disabled' : `onclick="setMatchResult('${storeKeyPrefix}', ${m}, 'W')"`} class="w-4 h-5 sm:w-6 sm:h-6 rounded text-[9px] sm:text-xs transition ${wClass} ${isWaveBye ? 'opacity-40 cursor-not-allowed hover:bg-slate-100 hover:text-slate-500' : ''}">W</button>
+            <button type="button" ${isWaveBye ? 'disabled' : `onclick="setMatchResult('${storeKeyPrefix}', ${m}, 'D')"`} class="w-4 h-5 sm:w-6 sm:h-6 rounded text-[9px] sm:text-xs transition ${dClass} ${isWaveBye ? 'opacity-40 cursor-not-allowed hover:bg-slate-100 hover:text-slate-500' : ''}">D</button>
+            <button type="button" ${isWaveBye ? 'disabled' : `onclick="setMatchResult('${storeKeyPrefix}', ${m}, 'L')"`} class="w-4 h-5 sm:w-6 sm:h-6 rounded text-[9px] sm:text-xs transition ${lClass} ${isWaveBye ? 'opacity-40 cursor-not-allowed hover:bg-slate-100 hover:text-slate-500' : ''}">L</button>
           </div>
         </td>
         <td class="p-0.5 sm:p-1 border-r border-slate-100">
           <input type="text" inputmode="numeric" pattern="[0-9]*"
             id="scorecard_input_${safeLabel}_${m}_ends"
             data-team="${storeKeyPrefix}" data-match="${m}" data-field="ends" data-col="0" data-max-matches="${totalRounds}"
-            value="${matchData.ends || ''}"
-            placeholder="0"
-            oninput="setScoreMetric('${storeKeyPrefix}', ${m}, 'ends', this.value)"
-            class="scorecard-nav-input w-full text-center bg-slate-50 border border-slate-200 focus:bg-white focus:border-bowls-700 rounded py-0.5 text-[10px] sm:text-xs font-bold text-slate-800 outline-none transition"
+            value="${isWaveBye ? '' : (matchData.ends || '')}"
+            placeholder="${isWaveBye ? '--' : '0'}"
+            ${isWaveBye ? 'readonly disabled' : `oninput="setScoreMetric('${storeKeyPrefix}', ${m}, 'ends', this.value)"`}
+            class="scorecard-nav-input w-full text-center ${isWaveBye ? 'bg-slate-100 text-slate-400 cursor-not-allowed' : 'bg-slate-50 border border-slate-200 focus:bg-white focus:border-bowls-700 text-slate-800'} border border-slate-200 rounded py-0.5 text-[10px] sm:text-xs font-bold outline-none transition"
           />
         </td>
         <td class="p-0.5 sm:p-1 border-r border-slate-100">
           <input type="text" inputmode="numeric" pattern="[0-9]*"
             id="scorecard_input_${safeLabel}_${m}_ptsFor"
             data-team="${storeKeyPrefix}" data-match="${m}" data-field="ptsFor" data-col="1" data-max-matches="${totalRounds}"
-            value="${matchData.ptsFor || ''}"
-            placeholder="0"
-            oninput="setScoreMetric('${storeKeyPrefix}', ${m}, 'ptsFor', this.value)"
-            class="scorecard-nav-input w-full text-center bg-slate-50 border border-slate-200 focus:bg-white focus:border-bowls-700 rounded py-0.5 text-[10px] sm:text-xs font-bold text-slate-800 outline-none transition"
+            value="${isWaveBye ? '' : (matchData.ptsFor || '')}"
+            placeholder="${isWaveBye ? '--' : '0'}"
+            ${isWaveBye ? 'readonly disabled' : `oninput="setScoreMetric('${storeKeyPrefix}', ${m}, 'ptsFor', this.value)"`}
+            class="scorecard-nav-input w-full text-center ${isWaveBye ? 'bg-slate-100 text-slate-400 cursor-not-allowed' : 'bg-slate-50 border border-slate-200 focus:bg-white focus:border-bowls-700 text-slate-800'} border border-slate-200 rounded py-0.5 text-[10px] sm:text-xs font-bold outline-none transition"
           />
         </td>
         <td class="p-0.5 sm:p-1">
           <input type="text" inputmode="numeric" pattern="[0-9]*"
             id="scorecard_input_${safeLabel}_${m}_ptsAgainst"
             data-team="${storeKeyPrefix}" data-match="${m}" data-field="ptsAgainst" data-col="2" data-max-matches="${totalRounds}"
-            value="${matchData.ptsAgainst || ''}"
-            placeholder="0"
-            oninput="setScoreMetric('${storeKeyPrefix}', ${m}, 'ptsAgainst', this.value)"
-            class="scorecard-nav-input w-full text-center bg-slate-50 border border-slate-200 focus:bg-white focus:border-bowls-700 rounded py-0.5 text-[10px] sm:text-xs font-bold text-slate-800 outline-none transition"
+            value="${isWaveBye ? '' : (matchData.ptsAgainst || '')}"
+            placeholder="${isWaveBye ? '--' : '0'}"
+            ${isWaveBye ? 'readonly disabled' : `oninput="setScoreMetric('${storeKeyPrefix}', ${m}, 'ptsAgainst', this.value)"`}
+            class="scorecard-nav-input w-full text-center ${isWaveBye ? 'bg-slate-100 text-slate-400 cursor-not-allowed' : 'bg-slate-50 border border-slate-200 focus:bg-white focus:border-bowls-700 text-slate-800'} border border-slate-200 rounded py-0.5 text-[10px] sm:text-xs font-bold outline-none transition"
           />
         </td>
       </tr>
@@ -1537,7 +1552,7 @@ export function buildKnockoutBracketTeamScorecardHTML(teamLabel, totalRounds, te
   `;
 }
 
-export function renderKnockoutBracketScorecards(lifeSys = 'singleLife') {
+export function renderKnockoutBracketScorecards(lifeSys = 'singleLife', customTeamsList = null, customHeadingTitle = null, customBadgeTitle = null, options = {}) {
   const container = document.getElementById('modeScorecardsContent');
   const heading = document.getElementById('modeScorecardsHeading');
   const badge = document.getElementById('modeScorecardsBadge');
@@ -1546,14 +1561,26 @@ export function renderKnockoutBracketScorecards(lifeSys = 'singleLife') {
 
   const isSingleLife = (lifeSys === 'singleLife');
   if (heading) {
-    heading.innerText = isSingleLife ? 'Knockout Brackets Scorecard' : 'Knockout Brackets Double Life Scorecard';
+    heading.innerText = customHeadingTitle || (isSingleLife ? 'Knockout Brackets Scorecard' : 'Knockout Brackets Double Life Scorecard');
   }
   if (badge) {
-    badge.innerText = isSingleLife ? 'Single Life Scorecards' : 'Double Life Scorecards';
+    badge.innerText = customBadgeTitle || (isSingleLife ? 'Single Life Scorecards' : 'Double Life Scorecards');
   }
 
-  const distResult = calculateKnockoutTeamDistribution();
-  const knockoutTeams = distResult.teams.filter(t => !t.isBye);
+  let knockoutTeams = customTeamsList;
+  const format = FORMAT_SPECS[state.selectedFormat] || FORMAT_SPECS.threeBowlTriples;
+  let defaultTeamSize = format.targetTeamSize || 1;
+  let totalTeamBowls = defaultTeamSize * format.bowlsPerPlayer;
+
+  if (!knockoutTeams) {
+    const distResult = calculateKnockoutTeamDistribution();
+    knockoutTeams = distResult.teams.filter(t => !t.isBye);
+    defaultTeamSize = distResult.targetTeamSize || defaultTeamSize;
+    totalTeamBowls = distResult.totalTeamBowls || totalTeamBowls;
+  } else {
+    knockoutTeams = knockoutTeams.filter(t => t && !t.isBye);
+  }
+
   if (knockoutTeams.length === 0) {
     container.innerHTML = `<div class="p-6 text-center text-slate-400 italic">No teams registered for Knockout scorecards.</div>`;
     return;
@@ -1562,15 +1589,35 @@ export function renderKnockoutBracketScorecards(lifeSys = 'singleLife') {
   let bracketSize = 2;
   while (bracketSize < knockoutTeams.length) bracketSize *= 2;
   const baseBracketRounds = Math.ceil(Math.log2(bracketSize));
+  const scorePrefix = options.scorePrefix || 'KO_SC_';
   const { teamRoundStatus, roundNames, totalScorecardRounds } = buildKnockoutBracketTeamScheduleMap(
     knockoutTeams,
     bracketSize,
     baseBracketRounds,
-    lifeSys
+    lifeSys,
+    { scorePrefix }
   );
 
-  knockoutTeams.forEach((team) => {
-    const teamIdx = parseTeamIndexFromLabel(team.label);
+  const orderedTeamsForCards = customTeamsList
+    ? [...knockoutTeams]
+    : [...knockoutTeams].sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
+
+  orderedTeamsForCards.forEach((team) => {
+    const isPlaceholder = !!team.isPlaceholder;
+    const displayLabel = isPlaceholder ? (team.placeholderLabel || team.label) : team.label;
+    const teamIdx = isPlaceholder ? -1 : parseTeamIndexFromLabel(team.label);
+    const playerCount = team.playerCount || defaultTeamSize;
+    const countBadgeText = isPlaceholder ? 'Qualifier Slot' : `${playerCount} Bowler${playerCount === 1 ? '' : 's'}`;
+    const rosterPanelHTML = isPlaceholder
+      ? `
+        <div class="space-y-1.5 text-xs text-slate-600 bg-white p-3 rounded-lg border border-dashed border-slate-300 shadow-2xs min-h-[175px] h-full flex flex-col justify-center">
+          <div class="font-extrabold text-slate-800">${displayLabel}</div>
+          <p class="text-[11px] text-slate-500 leading-snug">Awaiting Section Play qualifiers. Once Section Play matches are completed, this card updates automatically with the qualifying team and bowler allocations.</p>
+          <div class="text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-1 rounded self-start">${totalTeamBowls} Total Team Bowls</div>
+        </div>
+      `
+      : buildTeamRosterHTML(teamIdx, playerCount, team.bowlDist);
+
     const card = document.createElement('div');
     card.className = 'bg-white border border-slate-200/90 rounded-2xl p-2.5 sm:p-4 shadow-sm hover:shadow-md transition-shadow';
 
@@ -1579,7 +1626,7 @@ export function renderKnockoutBracketScorecards(lifeSys = 'singleLife') {
         <div class="flex flex-wrap items-center gap-2">
           <div class="flex items-center space-x-2">
             <span class="px-2.5 py-0.5 rounded-md bg-bowls-900 text-white font-bold text-xs tracking-wide">
-              ${team.label}
+              ${displayLabel}
             </span>
             <span class="text-xs font-extrabold text-slate-700">
               Team Roster &amp; Scorecard
@@ -1589,21 +1636,21 @@ export function renderKnockoutBracketScorecards(lifeSys = 'singleLife') {
             Remember to put Team A or Team B etc on your Score Card
           </span>
         </div>
-        <span class="text-xs font-semibold text-slate-500">${team.playerCount} Bowler${team.playerCount === 1 ? '' : 's'}</span>
+        <span class="text-xs font-semibold text-slate-500">${countBadgeText}</span>
       </div>
 
       <div class="max-w-4xl mx-auto grid grid-cols-1 sm:grid-cols-12 gap-2 items-stretch">
         <div class="sm:col-span-5 bg-blue-50/40 rounded-xl p-2 border border-blue-200/60 flex flex-col min-w-0 overflow-hidden">
           <div class="flex flex-wrap items-center justify-between gap-1 mb-1">
             <div class="flex items-center flex-wrap gap-1">
-              <span class="text-sm font-extrabold text-slate-900">${team.label}</span>
+              <span class="text-sm font-extrabold text-slate-900">${displayLabel}</span>
             </div>
             <span class="text-xs font-semibold text-blue-700 bg-blue-100/80 px-2 py-0.5 rounded-full">
-              ${team.playerCount} Bowlers
+              ${countBadgeText}
             </span>
           </div>
           <div class="flex-1 min-w-0">
-            ${buildTeamRosterHTML(teamIdx, team.playerCount, team.bowlDist)}
+            ${rosterPanelHTML}
           </div>
         </div>
 
@@ -1615,7 +1662,7 @@ export function renderKnockoutBracketScorecards(lifeSys = 'singleLife') {
             </span>
           </div>
           <div class="flex-1 min-w-0">
-            ${buildKnockoutBracketTeamScorecardHTML(team.label, totalScorecardRounds, teamRoundStatus[team.label], roundNames)}
+            ${buildKnockoutBracketTeamScorecardHTML(team.label, totalScorecardRounds, teamRoundStatus[team.label], roundNames, scorePrefix)}
           </div>
         </div>
       </div>
@@ -1624,6 +1671,32 @@ export function renderKnockoutBracketScorecards(lifeSys = 'singleLife') {
   });
 
   attachScorecardKeyboardNav();
+}
+
+export function renderPostSectionBracketScorecards() {
+  const {
+    allQualifiers,
+    qualificationDetermined,
+    targetTotalSpots,
+    sectionsStandings,
+    perSectionSpots
+  } = getResolvedSectionQualifyingAllocations();
+  const lifeSys = state.selectedLifeSystem || 'singleLife';
+  const badgeTitle = lifeSys === 'singleLife'
+    ? 'Post-Section Single Life Scorecards'
+    : (lifeSys === 'doubleLife' ? 'Post-Section Double Life Scorecards' : 'Post-Section Plate Scorecards');
+
+  const bracketTeams = qualificationDetermined
+    ? getSeededBracketTeams(allQualifiers)
+    : getSeededBracketTeams(buildPendingSectionQualifierPlaceholders(sectionsStandings, perSectionSpots, targetTotalSpots));
+
+  renderKnockoutBracketScorecards(
+    lifeSys,
+    bracketTeams,
+    'Post Section Play Knockout Brackets Scorecard',
+    badgeTitle,
+    { scorePrefix: 'PS_KO_SC_' }
+  );
 }
 
 export function attachBracketScoreKeyboardNav() {
@@ -1647,9 +1720,10 @@ export function attachBracketScoreKeyboardNav() {
   });
 }
 
-export function syncBracketScroll(source) {
-  const topBar = document.getElementById('bracketTopScrollbar');
-  const bottomBar = document.getElementById('bracketTreeContent');
+export function syncBracketScroll(source, bracketType = 'winners') {
+  const isLosers = (bracketType === 'losers');
+  const topBar = document.getElementById(isLosers ? 'losersTopScrollbar' : 'bracketTopScrollbar');
+  const bottomBar = document.getElementById(isLosers ? 'losersTreeContent' : 'bracketTreeContent');
   if (!topBar || !bottomBar) return;
 
   if (source === 'top') {
@@ -1659,10 +1733,10 @@ export function syncBracketScroll(source) {
   }
 }
 
-export function updateBracketTopScrollbarWidth() {
-  const topBar = document.getElementById('bracketTopScrollbar');
-  const topInner = document.getElementById('bracketTopScrollbarInner');
-  const bottomBar = document.getElementById('bracketTreeContent');
+function syncTopScrollbarPair(topId, innerId, bottomId) {
+  const topBar = document.getElementById(topId);
+  const topInner = document.getElementById(innerId);
+  const bottomBar = document.getElementById(bottomId);
   if (!topBar || !topInner || !bottomBar) return;
 
   const contentWidth = bottomBar.scrollWidth;
@@ -1677,14 +1751,33 @@ export function updateBracketTopScrollbarWidth() {
   }
 }
 
+export function updateBracketTopScrollbarWidth() {
+  syncTopScrollbarPair('bracketTopScrollbar', 'bracketTopScrollbarInner', 'bracketTreeContent');
+  const losersSection = document.getElementById('losersBracketSection');
+  if (losersSection && !losersSection.classList.contains('hidden')) {
+    syncTopScrollbarPair('losersTopScrollbar', 'losersTopScrollbarInner', 'losersTreeContent');
+  } else {
+    const losersTop = document.getElementById('losersTopScrollbar');
+    if (losersTop) losersTop.classList.add('hidden');
+  }
+}
+
 export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsList = null, customHeadingTitle = null, showPlateRound = false) {
   const container = document.getElementById('bracketTreeContent');
+  const losersContainer = document.getElementById('losersTreeContent');
+  const losersSection = document.getElementById('losersBracketSection');
+  const winnersHeader = document.getElementById('winnersBracketSectionHeader');
+  const winnersSubtext = document.getElementById('winnersBracketSubtext');
+  const losersLabelText = document.getElementById('losersBracketLabelText');
+  const losersSubtext = document.getElementById('losersBracketSubtext');
   const heading = document.getElementById('bracketTitleHeading');
   const badge = document.getElementById('bracketSystemBadge');
   if (!container) return;
 
   const prevScrollLeft = container.scrollLeft || 0;
+  const prevLosersScrollLeft = losersContainer ? (losersContainer.scrollLeft || 0) : 0;
   container.innerHTML = '';
+  if (losersContainer) losersContainer.innerHTML = '';
 
   const lifeSys = lifeSysOverride || state.selectedLifeSystem || 'singleLife';
   const isSingleLife = (lifeSys === 'singleLife');
@@ -1719,6 +1812,8 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
   }
 
   if (knockoutTeams.length === 0) {
+    if (winnersHeader) winnersHeader.classList.add('hidden');
+    if (losersSection) losersSection.classList.add('hidden');
     container.innerHTML = `<div class="p-6 text-center text-slate-400 italic">No teams registered to generate a Knockout bracket.</div>`;
     updateBracketTopScrollbarWidth();
     return;
@@ -1737,7 +1832,7 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
   const availableRinkSlots = getAvailablePriorityRinkSlots();
   let rinkCursor = 0;
 
-  const formatTeamLine = (teamObj, placeholderText, slotSide, matchId, opponentObj = null) => {
+  const formatTeamLine = (teamObj, placeholderText, slotSide, matchId, opponentObj = null, theme = 'emerald') => {
     const scoreRec = getMatchScoreRecord(matchId);
     const realSelf = isBracketRealTeam(teamObj);
     const realOpp = isBracketRealTeam(opponentObj);
@@ -1746,6 +1841,7 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
     const isRealVsReal = realSelf && realOpp;
     const isWinner = isByeAutoWin || (isRealVsReal && ((slotSide === 'A' && scoreRec.winner === 'A') || (slotSide === 'B' && scoreRec.winner === 'B')));
     const isLoser = isRealVsReal && ((slotSide === 'A' && scoreRec.winner === 'B') || (slotSide === 'B' && scoreRec.winner === 'A'));
+    const isIndigo = (theme === 'indigo');
 
     if (!teamObj || teamObj.isPlaceholder) {
       const displayPlaceholder = (teamObj && teamObj.placeholderLabel) ? teamObj.placeholderLabel : placeholderText;
@@ -1771,13 +1867,15 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
     const skipName = formatBracketSkipName(masterRoster[teamIdx] && masterRoster[teamIdx][0]);
     const bowlersLabel = formatBracketTeamBowlersLabel(teamObj, defaultTeamSize);
     const winnerCardStyle = isWinner
-      ? 'border-emerald-500 bg-emerald-50/90 text-emerald-950 ring-1 ring-emerald-400'
+      ? (isIndigo
+        ? 'border-indigo-500 bg-indigo-50/90 text-indigo-950 ring-1 ring-indigo-400'
+        : 'border-emerald-500 bg-emerald-50/90 text-emerald-950 ring-1 ring-emerald-400')
       : (isLoser ? 'border-slate-200 bg-slate-50/60 text-slate-500 opacity-80' : 'border-slate-200 bg-white text-slate-900');
 
     const wBtnStyle = isWinner
-      ? `bg-emerald-600 text-white font-extrabold shadow-2xs ${isByeAutoWin ? 'cursor-default' : ''}`
+      ? `${isIndigo ? 'bg-indigo-600' : 'bg-emerald-600'} text-white font-extrabold shadow-2xs ${isByeAutoWin ? 'cursor-default' : ''}`
       : (isRealVsReal
-        ? 'bg-slate-100 text-slate-600 hover:bg-emerald-100 hover:text-emerald-800 font-bold'
+        ? `bg-slate-100 text-slate-600 ${isIndigo ? 'hover:bg-indigo-100 hover:text-indigo-800' : 'hover:bg-emerald-100 hover:text-emerald-800'} font-bold`
         : 'bg-slate-100 text-slate-400 opacity-50 cursor-not-allowed font-bold');
     const lBtnStyle = isLoser
       ? 'bg-rose-600 text-white font-extrabold shadow-2xs'
@@ -1815,13 +1913,22 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
     `;
   };
 
-  const buildUltimateWinnerCardInner = (championTeam, pendingLabel) => {
+  const buildUltimateWinnerCardInner = (championTeam, pendingLabel, options = {}) => {
+    const isIndigo = (options.theme === 'indigo');
+    const roleLabel = options.roleLabel || 'WINNER';
+    const badgeLabel = options.badgeLabel || 'CHAMPION';
+    const headerAccent = isIndigo ? 'text-indigo-900 border-indigo-200' : 'text-emerald-900 border-emerald-200';
+    const badgeBg = isIndigo ? 'bg-indigo-600 text-white' : 'bg-emerald-600 text-white';
+    const cardHighlight = isIndigo
+      ? 'border-indigo-500 bg-indigo-50/90 text-indigo-950 ring-1 ring-indigo-400'
+      : 'border-emerald-500 bg-emerald-50/90 text-emerald-950 ring-1 ring-emerald-400';
+
     const headerRow = `
-      <div class="flex flex-wrap items-center justify-between gap-1 text-[8px] sm:text-[8.5px] font-extrabold uppercase tracking-tight ${championTeam ? 'text-emerald-900 border-emerald-200' : 'text-slate-500 border-slate-100'} border-b pb-0.5">
-        <span>WINNER</span>
-        <span class="px-1 py-0 rounded ${championTeam ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600 border border-slate-200'} whitespace-nowrap inline-flex items-center gap-0.5">
+      <div class="flex flex-wrap items-center justify-between gap-1 text-[8px] sm:text-[8.5px] font-extrabold uppercase tracking-tight ${championTeam ? headerAccent : 'text-slate-500 border-slate-100'} border-b pb-0.5">
+        <span>${roleLabel}</span>
+        <span class="px-1 py-0 rounded ${championTeam ? badgeBg : 'bg-slate-100 text-slate-600 border border-slate-200'} whitespace-nowrap inline-flex items-center gap-0.5">
           <i class="ph-fill ph-trophy text-[8px]"></i>
-          <span>CHAMPION</span>
+          <span>${badgeLabel}</span>
         </span>
       </div>
     `;
@@ -1838,7 +1945,7 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
     const bowlersLabel = formatBracketTeamBowlersLabel(championTeam, defaultTeamSize);
     return `
       ${headerRow}
-      <div class="flex items-center justify-between gap-1 px-1 py-0.5 rounded border border-emerald-500 bg-emerald-50/90 text-emerald-950 ring-1 ring-emerald-400 text-[9.5px] sm:text-[10px]">
+      <div class="flex items-center justify-between gap-1 px-1 py-0.5 rounded border ${cardHighlight} text-[9.5px] sm:text-[10px]">
         <div class="min-w-0">
           <div class="font-extrabold flex flex-wrap items-center gap-x-1 gap-y-0 leading-tight">
             <span class="text-[10.5px] sm:text-[11px]">${String(championTeam.label || '').toUpperCase()}</span>
@@ -1846,7 +1953,7 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
           </div>
           ${skipName ? `<div class="font-extrabold leading-tight break-words"><span class="text-[8.5px] font-semibold text-slate-600">Skip:</span> ${skipName}</div>` : ''}
         </div>
-        <span class="w-4 h-4 sm:w-[18px] sm:h-[18px] rounded bg-emerald-600 text-white font-extrabold text-[8.5px] sm:text-[9px] leading-none flex items-center justify-center flex-shrink-0">W</span>
+        <span class="w-4 h-4 sm:w-[18px] sm:h-[18px] rounded ${badgeBg} font-extrabold text-[8.5px] sm:text-[9px] leading-none flex items-center justify-center flex-shrink-0">W</span>
       </div>
     `;
   };
@@ -1866,6 +1973,9 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
     return `Round ${r}`;
   };
 
+  const stageScheduleData = computeKnockoutStageScheduleData(knockoutTeams, bracketSize, totalRounds, lifeSys, { availableRinkSlots });
+  const matchScheduleById = stageScheduleData.matchScheduleById || {};
+
   const roundsData = [];
   let currentMatchCount = bracketSize / 2;
   let prevRoundWinners = [];
@@ -1874,11 +1984,9 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
     const roundNum = r + 1;
     const matches = [];
     const nextWinners = [];
+    let roundRinkCursor = 0;
 
     for (let m = 0; m < currentMatchCount; m++) {
-      const slotObj = availableRinkSlots[rinkCursor % availableRinkSlots.length] || { green: 'A', rink: 1 };
-      rinkCursor++;
-
       let teamA = null;
       let teamB = null;
       let placeholderA = 'Winner M' + (m * 2 + 1);
@@ -1896,6 +2004,21 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
       }
 
       const isByeMatch = !!(teamA && teamB && (teamA.isBye || teamB.isBye));
+      let slotObj = { green: 'A', rink: 1 };
+      let waveNumber = null;
+      let wavesCount = 1;
+      if (!isByeMatch) {
+        const scheduled = matchScheduleById[matchId];
+        if (scheduled) {
+          slotObj = { green: scheduled.green, rink: scheduled.rink };
+          waveNumber = scheduled.waveNumber;
+          wavesCount = scheduled.wavesCount || 1;
+        } else {
+          slotObj = availableRinkSlots[roundRinkCursor % availableRinkSlots.length] || { green: 'A', rink: 1 };
+        }
+        roundRinkCursor++;
+      }
+
       const advWinner = resolveAdvancingTeam(teamA, teamB, matchId);
       nextWinners.push(advWinner);
 
@@ -1908,6 +2031,8 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
         isByeMatch,
         green: slotObj.green,
         rink: slotObj.rink,
+        waveNumber,
+        wavesCount,
         winnerTeam: advWinner
       });
     }
@@ -1922,12 +2047,93 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
     currentMatchCount /= 2;
   }
 
+  const losersResult = !isSingleLife
+    ? buildDoubleEliminationLosersRounds(roundsData, getMatchScoreRecord, isPlateDoubleLife)
+    : { losersRounds: [], losersChampion: null };
+  const hasLosersTree = !isSingleLife && losersResult.losersRounds.length > 0;
+
+  if (winnersHeader) {
+    winnersHeader.classList.toggle('hidden', isSingleLife);
+  }
+  if (winnersSubtext) {
+    winnersSubtext.innerText = isPlateDoubleLife
+      ? 'Undefeated Path • Main Championship'
+      : 'Undefeated Path • Winner Advances to Grand Final';
+  }
+
+  const winnersDisplayCols = [...roundsData];
+  let ultimateWinner = prevRoundWinners[0] || null;
+  let championPendingLabel = 'Winner Grand Final';
+
+  if (isWinningLoserFinal) {
+    const winnersFinalMatch = roundsData[roundsData.length - 1]?.matches?.[0];
+    const winnersChamp = winnersFinalMatch ? winnersFinalMatch.winnerTeam : null;
+    const winnersFinalLoser = winnersFinalMatch ? resolveLosingTeam(winnersFinalMatch.teamA, winnersFinalMatch.teamB, winnersFinalMatch.matchId) : null;
+    const challengerTeam = hasLosersTree ? losersResult.losersChampion : winnersFinalLoser;
+    const challengerPlaceholder = hasLosersTree ? 'Losers Bracket Winner' : 'Winners Final Loser';
+
+    const gfMatchId = 'WIN-LOSER-FINAL';
+    const gfSlot = availableRinkSlots[0] || { green: 'A', rink: 1 };
+    const gfWinner = resolveAdvancingTeam(winnersChamp, challengerTeam, gfMatchId);
+
+    winnersDisplayCols.push({
+      title: 'Grand Final',
+      isEmeraldHeader: true,
+      matches: [{
+        matchId: gfMatchId,
+        teamA: winnersChamp,
+        teamB: challengerTeam,
+        placeholderA: 'Winners Final Winner',
+        placeholderB: challengerPlaceholder,
+        isByeMatch: false,
+        green: gfSlot.green,
+        rink: gfSlot.rink,
+        winnerTeam: gfWinner
+      }]
+    });
+
+    const keepBothLivesInFinal = (state.selectedFinalLives !== 'resetToOneLife');
+    const gfScore = getMatchScoreRecord(gfMatchId);
+    const needsResetFinal = Boolean(
+      keepBothLivesInFinal &&
+      isBracketRealTeam(winnersChamp) &&
+      isBracketRealTeam(challengerTeam) &&
+      gfScore.winner === 'B'
+    );
+
+    if (needsResetFinal) {
+      const resetMatchId = 'WIN-LOSER-RESET';
+      const resetWinner = resolveAdvancingTeam(winnersChamp, challengerTeam, resetMatchId);
+      winnersDisplayCols.push({
+        title: 'Reset Final',
+        isEmeraldHeader: true,
+        matches: [{
+          matchId: resetMatchId,
+          teamA: winnersChamp,
+          teamB: challengerTeam,
+          placeholderA: 'Winners Final Winner',
+          placeholderB: 'Losers Bracket Winner',
+          isByeMatch: false,
+          green: gfSlot.green,
+          rink: gfSlot.rink,
+          winnerTeam: resetWinner
+        }]
+      });
+      ultimateWinner = resetWinner;
+      championPendingLabel = 'Winner Reset Final';
+    } else {
+      ultimateWinner = gfWinner;
+      championPendingLabel = 'Winner Grand Final';
+    }
+  }
+
   let headersHTML = '';
   let cardsHTML = '';
 
-  roundsData.forEach((rd, rIdx) => {
+  winnersDisplayCols.forEach((rd, rIdx) => {
+    const headerBg = rd.isEmeraldHeader ? 'bg-emerald-800' : 'bg-slate-900';
     headersHTML += `
-      <div data-ko-header="${rIdx}" class="ko-bracket-header absolute top-0 left-0 w-[68px] sm:w-[78px] min-h-[24px] flex items-center justify-center px-1 py-0.5 rounded bg-slate-900 text-white text-[8px] sm:text-[8.5px] leading-tight font-extrabold uppercase tracking-tight text-center z-10">
+      <div data-ko-header="${rIdx}" class="ko-bracket-header absolute top-0 left-0 w-[68px] sm:w-[78px] min-h-[24px] flex items-center justify-center px-1 py-0.5 rounded ${headerBg} text-white text-[8px] sm:text-[8.5px] leading-tight font-extrabold uppercase tracking-tight text-center z-10">
         ${rd.title}
       </div>
     `;
@@ -1936,7 +2142,13 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
       const isByeCard = m.isByeMatch;
       const cardBorder = isByeCard
         ? 'border-amber-400 bg-amber-50'
-        : 'border-slate-400 bg-white shadow-xs hover:border-emerald-500';
+        : (rd.isEmeraldHeader
+          ? 'border-emerald-600 bg-emerald-50/40 shadow-sm hover:border-emerald-700'
+          : 'border-slate-400 bg-white shadow-xs hover:border-emerald-500');
+
+      const rinkBadgeText = (m.wavesCount > 1 && m.waveNumber)
+        ? `Wave ${m.waveNumber} • Green ${m.green} • Rink ${m.rink}`
+        : `Green ${m.green} • Rink ${m.rink}`;
 
       cardsHTML += `
         <div data-ko-card="1" data-ko-match-card="1" data-round-idx="${rIdx}" data-match-idx="${mIdx}" data-match-id="${m.matchId}" data-has-winner="${m.winnerTeam ? '1' : '0'}" class="ko-bracket-card absolute top-0 left-0 w-[144px] sm:w-[164px] rounded-lg border-2 ${cardBorder} p-[3px] flex flex-col justify-between space-y-0.5 transition z-10">
@@ -1944,227 +2156,169 @@ export function renderKnockoutBracketTree(lifeSysOverride = null, customTeamsLis
             <span>${m.matchId}</span>
             ${isByeCard
               ? '<span class="px-1 py-0 rounded bg-amber-100 text-amber-800 whitespace-nowrap">BYE ADVANCE</span>'
-              : `<span class="px-1 py-0 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap">Green ${m.green} • Rink ${m.rink}</span>`}
+              : `<span class="px-1 py-0 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap">${rinkBadgeText}</span>`}
           </div>
           <div class="space-y-0.5">
-            ${formatTeamLine(m.teamA, m.placeholderA, 'A', m.matchId, m.teamB)}
-            ${formatTeamLine(m.teamB, m.placeholderB, 'B', m.matchId, m.teamA)}
+            ${formatTeamLine(m.teamA, m.placeholderA, 'A', m.matchId, m.teamB, 'emerald')}
+            ${formatTeamLine(m.teamB, m.placeholderB, 'B', m.matchId, m.teamA, 'emerald')}
           </div>
         </div>
       `;
     });
   });
 
-  if (!isWinningLoserFinal) {
-    const championColIdx = roundsData.length;
-    const ultimateWinner = prevRoundWinners[0] || null;
-    const championCardBorder = ultimateWinner
-      ? 'border-emerald-600 bg-emerald-50/70 shadow-sm'
-      : 'border-slate-400 bg-white shadow-xs';
+  const championColIdx = winnersDisplayCols.length;
+  const championCardBorder = ultimateWinner
+    ? 'border-emerald-600 bg-emerald-50/70 shadow-sm'
+    : 'border-slate-400 bg-white shadow-xs';
 
-    headersHTML += `
-      <div data-ko-header="${championColIdx}" class="ko-bracket-header absolute top-0 left-0 w-[68px] sm:w-[78px] min-h-[24px] flex items-center justify-center px-1 py-0.5 rounded bg-emerald-800 text-white text-[8px] sm:text-[8.5px] leading-tight font-extrabold uppercase tracking-tight text-center z-10">
-        Champion
-      </div>
-    `;
+  headersHTML += `
+    <div data-ko-header="${championColIdx}" class="ko-bracket-header absolute top-0 left-0 w-[68px] sm:w-[78px] min-h-[24px] flex items-center justify-center px-1 py-0.5 rounded bg-emerald-800 text-white text-[8px] sm:text-[8.5px] leading-tight font-extrabold uppercase tracking-tight text-center z-10">
+      Champion
+    </div>
+  `;
 
-    cardsHTML += `
-      <div data-ko-card="1" data-round-idx="${championColIdx}" data-match-idx="0" data-match-id="CHAMPION" data-is-champion="1" data-has-winner="${ultimateWinner ? '1' : '0'}" class="ko-bracket-card absolute top-0 left-0 w-[144px] sm:w-[164px] rounded-lg border-2 ${championCardBorder} p-[3px] flex flex-col justify-between space-y-0.5 transition z-10">
-        ${buildUltimateWinnerCardInner(ultimateWinner, 'Winner Grand Final')}
-      </div>
-    `;
-  }
+  cardsHTML += `
+    <div data-ko-card="1" data-round-idx="${championColIdx}" data-match-idx="0" data-match-id="CHAMPION" data-is-champion="1" data-has-winner="${ultimateWinner ? '1' : '0'}" class="ko-bracket-card absolute top-0 left-0 w-[144px] sm:w-[164px] rounded-lg border-2 ${championCardBorder} p-[3px] flex flex-col justify-between space-y-0.5 transition z-10">
+      ${buildUltimateWinnerCardInner(ultimateWinner, championPendingLabel, { theme: 'emerald' })}
+    </div>
+  `;
 
-  let treeHTML = `
+  const winnersTreeHTML = `
     <div class="flex items-stretch gap-2 min-w-max py-0.5">
       <div id="koMainBracketStage" class="relative flex-shrink-0">
         <svg id="koBracketLinesSvg" class="absolute top-0 left-0 pointer-events-none z-0 overflow-visible"></svg>
         ${headersHTML}
         ${cardsHTML}
       </div>
+    </div>
   `;
+  container.innerHTML = winnersTreeHTML;
 
-  if (!isSingleLife) {
-    const r1Matches = roundsData[0]?.matches || [];
-    const allFirstRoundLosers = r1Matches
-      .map(m => resolveLosingTeam(m.teamA, m.teamB, m.matchId))
-      .filter(Boolean);
-    const r1NonByeMatches = r1Matches.filter(m => !m.isByeMatch);
-    const allR1Decided = r1NonByeMatches.length > 0 && r1NonByeMatches.every(m => Boolean(resolveLosingTeam(m.teamA, m.teamB, m.matchId)));
-
-    const plateTitle = isPlateDoubleLife
-      ? 'Plate Round (1st-Round Losers)'
-      : 'Life #2 / Repechage Bracket';
-
-    const plateSlot = availableRinkSlots[rinkCursor % availableRinkSlots.length] || { green: 'A', rink: 1 };
-    rinkCursor++;
-
-    let plateMatchesHTML = '';
-    const platePairCount = Math.max(1, Math.ceil(allFirstRoundLosers.length / 2));
-    const plateWinners = [];
-
-    for (let p = 0; p < platePairCount; p++) {
-      const pMatchId = `PLATE-M${p + 1}`;
-      const pTeamA = allFirstRoundLosers[p * 2] || null;
-      let pTeamB = allFirstRoundLosers[p * 2 + 1] || null;
-      if (!pTeamB && pTeamA && allR1Decided && (allFirstRoundLosers.length % 2 === 1)) {
-        pTeamB = { label: 'BYE', isBye: true };
-      }
-      const pWinner = resolveAdvancingTeam(pTeamA, pTeamB, pMatchId);
-      plateWinners.push(pWinner);
-
-      plateMatchesHTML += `
-        <div data-ko-match-card="1" class="w-[144px] sm:w-[164px] rounded-lg border-2 border-amber-400 bg-amber-50 p-[3px] flex flex-col justify-between space-y-0.5 shadow-2xs">
-          <div class="flex flex-wrap items-center justify-between gap-1 text-[8px] sm:text-[8.5px] font-extrabold uppercase tracking-tight text-amber-900 border-b border-amber-200/80 pb-0.5">
-            <span>${pMatchId}</span>
-            <span class="px-1 py-0 rounded bg-amber-100 text-amber-900 border border-amber-300 whitespace-nowrap">Green ${plateSlot.green} • Rink ${plateSlot.rink}</span>
-          </div>
-          <div class="space-y-0.5">
-            ${formatTeamLine(pTeamA, `Loser Slot ${p * 2 + 1}`, 'A', pMatchId, pTeamB)}
-            ${formatTeamLine(pTeamB, `Loser Slot ${p * 2 + 2}`, 'B', pMatchId, pTeamA)}
-          </div>
-        </div>
-      `;
+  if (losersSection && losersContainer && hasLosersTree) {
+    losersSection.classList.remove('hidden');
+    if (losersLabelText) {
+      losersLabelText.innerText = isPlateDoubleLife ? 'Plate / Losers Bracket' : 'Losers Bracket';
+    }
+    if (losersSubtext) {
+      losersSubtext.innerText = isPlateDoubleLife
+        ? 'Separate Plate Elimination • Losers from Winners Bracket Compete Here'
+        : '2nd-Chance Elimination • Winner Returns to Grand Final';
     }
 
-    treeHTML += `
-      <div class="flex flex-col border-l-2 border-dashed border-amber-300 pl-1.5 sm:pl-2">
-        <div class="mb-1 px-1.5 py-0.5 rounded bg-amber-700 text-white text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-center">
-          ${plateTitle}
+    let losersHeadersHTML = '';
+    let losersCardsHTML = '';
+
+    losersResult.losersRounds.forEach((lrd, lrIdx) => {
+      let lRinkCursor = lrIdx === 0 ? rinkCursor : 0;
+
+      losersHeadersHTML += `
+        <div data-ko-header="${lrIdx}" class="ko-bracket-header absolute top-0 left-0 w-[68px] sm:w-[78px] min-h-[24px] flex items-center justify-center px-1 py-0.5 rounded bg-indigo-800 text-white text-[8px] sm:text-[8.5px] leading-tight font-extrabold uppercase tracking-tight text-center z-10">
+          ${lrd.title}
         </div>
-        <div class="flex-1 flex flex-col justify-center space-y-1">
-          ${plateMatchesHTML}
-        </div>
+      `;
+
+      lrd.matches.forEach((lm, lmIdx) => {
+        const isByeCard = lm.isByeMatch;
+        let slotObj = { green: 'A', rink: 1 };
+        let lWaveText = '';
+        if (!isByeCard) {
+          const scheduledL = matchScheduleById[lm.matchId];
+          if (scheduledL) {
+            slotObj = { green: scheduledL.green, rink: scheduledL.rink };
+            if (scheduledL.wavesCount > 1 && scheduledL.waveNumber) {
+              lWaveText = `Wave ${scheduledL.waveNumber} • `;
+            }
+          } else {
+            slotObj = availableRinkSlots[lRinkCursor % availableRinkSlots.length] || { green: 'A', rink: 1 };
+          }
+          lRinkCursor++;
+        }
+
+        const cardBorder = isByeCard
+          ? 'border-amber-400 bg-amber-50'
+          : 'border-indigo-400 bg-white shadow-xs hover:border-indigo-600';
+
+        losersCardsHTML += `
+          <div data-ko-card="1" data-ko-match-card="1" data-round-idx="${lrIdx}" data-match-idx="${lmIdx}" data-match-id="${lm.matchId}" data-has-winner="${lm.winnerTeam ? '1' : '0'}" class="ko-bracket-card absolute top-0 left-0 w-[144px] sm:w-[164px] rounded-lg border-2 ${cardBorder} p-[3px] flex flex-col justify-between space-y-0.5 transition z-10">
+            <div class="flex flex-wrap items-center justify-between gap-1 text-[8px] sm:text-[8.5px] font-extrabold uppercase tracking-tight text-indigo-900 border-b border-indigo-100 pb-0.5">
+              <span>${lm.matchId}</span>
+              ${isByeCard
+                ? '<span class="px-1 py-0 rounded bg-amber-100 text-amber-800 whitespace-nowrap">BYE ADVANCE</span>'
+                : `<span class="px-1 py-0 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 whitespace-nowrap">${lWaveText}Green ${slotObj.green} • Rink ${slotObj.rink}</span>`}
+            </div>
+            <div class="space-y-0.5">
+              ${formatTeamLine(lm.teamA, lm.placeholderA, 'A', lm.matchId, lm.teamB, 'indigo')}
+              ${formatTeamLine(lm.teamB, lm.placeholderB, 'B', lm.matchId, lm.teamA, 'indigo')}
+            </div>
+          </div>
+        `;
+      });
+    });
+
+    const losersChampColIdx = losersResult.losersRounds.length;
+    const losersChamp = losersResult.losersChampion;
+    const losersChampBorder = losersChamp
+      ? 'border-indigo-600 bg-indigo-50/70 shadow-sm'
+      : 'border-indigo-300 bg-white shadow-xs';
+    const losersWinnerColTitle = isPlateDoubleLife ? 'Plate Winner' : 'Losers Winner';
+
+    losersHeadersHTML += `
+      <div data-ko-header="${losersChampColIdx}" class="ko-bracket-header absolute top-0 left-0 w-[68px] sm:w-[78px] min-h-[24px] flex items-center justify-center px-1 py-0.5 rounded bg-indigo-900 text-white text-[8px] sm:text-[8.5px] leading-tight font-extrabold uppercase tracking-tight text-center z-10">
+        ${losersWinnerColTitle}
       </div>
     `;
 
-    if (isWinningLoserFinal) {
-      const winnersFinalMatch = roundsData[roundsData.length - 1]?.matches?.[0];
-      const winnersChamp = winnersFinalMatch ? resolveAdvancingTeam(winnersFinalMatch.teamA, winnersFinalMatch.teamB, winnersFinalMatch.matchId) : null;
-      const winnersFinalLoser = winnersFinalMatch ? resolveLosingTeam(winnersFinalMatch.teamA, winnersFinalMatch.teamB, winnersFinalMatch.matchId) : null;
-      const plateChamp = plateWinners.find(Boolean) || null;
-      const challengerTeam = plateChamp || winnersFinalLoser || null;
-      const finalMatchId = 'WIN-LOSER-FINAL';
-      const finalSlot = availableRinkSlots[rinkCursor % availableRinkSlots.length] || { green: 'A', rink: 1 };
-      const finalChamp = resolveAdvancingTeam(winnersChamp, challengerTeam, finalMatchId);
-      const champBorder = finalChamp
-        ? 'border-emerald-600 bg-emerald-50/70 shadow-sm'
-        : 'border-slate-400 bg-white shadow-xs';
+    losersCardsHTML += `
+      <div data-ko-card="1" data-round-idx="${losersChampColIdx}" data-match-idx="0" data-match-id="LOSERS-CHAMPION" data-is-champion="1" data-has-winner="${losersChamp ? '1' : '0'}" class="ko-bracket-card absolute top-0 left-0 w-[144px] sm:w-[164px] rounded-lg border-2 ${losersChampBorder} p-[3px] flex flex-col justify-between space-y-0.5 transition z-10">
+        ${buildUltimateWinnerCardInner(
+          losersChamp,
+          isPlateDoubleLife ? 'Winner Plate Final' : 'Winner Losers Final',
+          {
+            theme: 'indigo',
+            roleLabel: isPlateDoubleLife ? 'PLATE' : 'ADVANCES',
+            badgeLabel: isPlateDoubleLife ? 'PLATE CHAMPION' : 'TO GRAND FINAL'
+          }
+        )}
+      </div>
+    `;
 
-      treeHTML += `
-        <div class="flex items-stretch gap-3 border-l-2 border-dashed border-emerald-400 pl-1.5 sm:pl-2">
-          <div class="flex flex-col">
-            <div class="mb-1 flex justify-center">
-              <div class="w-[68px] sm:w-[78px] min-h-[24px] flex items-center justify-center px-1 py-0.5 rounded bg-emerald-800 text-white text-[8px] sm:text-[8.5px] leading-tight font-extrabold uppercase tracking-tight text-center">
-                Winning Loser Final
-              </div>
-            </div>
-            <div class="flex-1 flex items-center">
-              <div data-ko-match-card="1" class="w-[144px] sm:w-[164px] rounded-lg border-2 border-emerald-600 bg-emerald-50 p-[3px] flex flex-col justify-between space-y-0.5 shadow-sm">
-                <div class="flex flex-wrap items-center justify-between gap-1 text-[8px] sm:text-[8.5px] font-extrabold uppercase tracking-tight text-emerald-900 border-b border-emerald-200 pb-0.5">
-                  <span>${finalMatchId}</span>
-                  <span class="px-1 py-0 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 whitespace-nowrap">Green ${finalSlot.green} • Rink ${finalSlot.rink}</span>
-                </div>
-                <div class="space-y-0.5">
-                  ${formatTeamLine(winnersChamp, 'Winners Bracket Winner', 'A', finalMatchId, challengerTeam)}
-                  ${formatTeamLine(challengerTeam, 'Winning Loser / Repechage', 'B', finalMatchId, winnersChamp)}
-                </div>
-              </div>
-            </div>
-          </div>
-          <div class="flex flex-col justify-center">
-            <div class="h-0.5 w-3 ${finalChamp ? 'bg-emerald-500' : 'bg-slate-400'} mt-6"></div>
-          </div>
-          <div class="flex flex-col">
-            <div class="mb-1 flex justify-center">
-              <div class="w-[68px] sm:w-[78px] min-h-[24px] flex items-center justify-center px-1 py-0.5 rounded bg-emerald-800 text-white text-[8px] sm:text-[8.5px] leading-tight font-extrabold uppercase tracking-tight text-center">
-                Champion
-              </div>
-            </div>
-            <div class="flex-1 flex items-center">
-              <div data-match-id="CHAMPION" data-is-champion="1" data-has-winner="${finalChamp ? '1' : '0'}" class="w-[144px] sm:w-[164px] rounded-lg border-2 ${champBorder} p-[3px] space-y-0.5">
-                ${buildUltimateWinnerCardInner(finalChamp, 'Winner Final')}
-              </div>
-            </div>
-          </div>
-        </div>
-      `;
-    }
-  }
-
-  if (showPlateRound && isSingleLife) {
-    const r1Matches = roundsData[0]?.matches || [];
-    const firstRoundLosers = r1Matches
-      .map(m => resolveLosingTeam(m.teamA, m.teamB, m.matchId))
-      .filter(Boolean);
-    const r1NonByeMatches = r1Matches.filter(m => !m.isByeMatch);
-    const allR1Decided = r1NonByeMatches.length > 0 && r1NonByeMatches.every(m => Boolean(resolveLosingTeam(m.teamA, m.teamB, m.matchId)));
-    const plateSlot = availableRinkSlots[rinkCursor % availableRinkSlots.length] || { green: 'A', rink: 1 };
-    const platePairCount = Math.max(1, Math.ceil(firstRoundLosers.length / 2));
-    let plateCards = '';
-    for (let p = 0; p < platePairCount; p++) {
-      const pMatchId = `POST-PLATE-M${p + 1}`;
-      const pTeamA = firstRoundLosers[p * 2] || null;
-      let pTeamB = firstRoundLosers[p * 2 + 1] || null;
-      if (!pTeamB && pTeamA && allR1Decided && (firstRoundLosers.length % 2 === 1)) {
-        pTeamB = { label: 'BYE', isBye: true };
-      }
-      plateCards += `
-        <div data-ko-match-card="1" class="w-[144px] sm:w-[164px] rounded-lg border-2 border-amber-400 bg-amber-50 p-[3px] flex flex-col justify-between space-y-0.5">
-          <div class="flex flex-wrap items-center justify-between gap-1 text-[8px] sm:text-[8.5px] font-extrabold uppercase tracking-tight text-amber-900 border-b border-amber-200 pb-0.5">
-            <span>${pMatchId}</span>
-            <span class="px-1 py-0 rounded bg-amber-100 text-amber-900 whitespace-nowrap">Green ${plateSlot.green} • Rink ${plateSlot.rink}</span>
-          </div>
-          <div class="space-y-0.5">
-            ${formatTeamLine(pTeamA, `Section Non-Qualifier ${p * 2 + 1}`, 'A', pMatchId, pTeamB)}
-            ${formatTeamLine(pTeamB, `Section Non-Qualifier ${p * 2 + 2}`, 'B', pMatchId, pTeamA)}
-          </div>
-        </div>
-      `;
-    }
-    treeHTML += `
-      <div class="flex flex-col border-l-2 border-dashed border-amber-300 pl-1.5 sm:pl-2">
-        <div class="mb-1 px-1.5 py-0.5 rounded bg-amber-700 text-white text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-center">
-          Plate Bracket
-        </div>
-        <div class="flex-1 flex flex-col justify-center space-y-1">
-          ${plateCards}
+    const r1TargetsAttr = Array.isArray(losersResult.r1FeedTargets) ? losersResult.r1FeedTargets.join(',') : '';
+    losersContainer.innerHTML = `
+      <div class="flex items-stretch gap-2 min-w-max py-0.5">
+        <div id="koLosersBracketStage" data-r1-feed-targets="${r1TargetsAttr}" class="relative flex-shrink-0">
+          <svg id="koLosersBracketLinesSvg" class="absolute top-0 left-0 pointer-events-none z-0 overflow-visible"></svg>
+          ${losersHeadersHTML}
+          ${losersCardsHTML}
         </div>
       </div>
     `;
+  } else if (losersSection) {
+    losersSection.classList.add('hidden');
   }
 
-  treeHTML += '</div>';
-  container.innerHTML = treeHTML;
   layoutKnockoutBracketStage();
   if (prevScrollLeft > 0) {
     container.scrollLeft = prevScrollLeft;
-    syncBracketScroll('bottom');
+    syncBracketScroll('bottom', 'winners');
+  }
+  if (losersContainer && prevLosersScrollLeft > 0) {
+    losersContainer.scrollLeft = prevLosersScrollLeft;
+    syncBracketScroll('bottom', 'losers');
   }
   attachBracketScoreKeyboardNav();
 }
 
-export function layoutKnockoutBracketStage() {
-  const stage = document.getElementById('koMainBracketStage');
-  const svg = document.getElementById('koBracketLinesSvg');
-  if (!stage) {
-    updateBracketTopScrollbarWidth();
-    return;
-  }
+function layoutSingleBracketStage(stage, svg, options = {}) {
+  if (!stage) return;
 
   const headerEls = Array.from(stage.querySelectorAll('.ko-bracket-header'));
   const cardEls = Array.from(stage.querySelectorAll('.ko-bracket-card'));
-  if (headerEls.length === 0 || cardEls.length === 0) {
-    updateBracketTopScrollbarWidth();
-    return;
-  }
+  if (headerEls.length === 0 || cardEls.length === 0) return;
 
-  // Equalize all match cards across the Knockout Bracket Tree to the size of the largest card (excluding champion cards)
-  const bracketContainer = document.getElementById('bracketTreeContent') || stage;
-  const matchCards = Array.from(bracketContainer.querySelectorAll('[data-ko-match-card="1"], .ko-bracket-card:not([data-is-champion="1"])'));
-  const championCards = Array.from(bracketContainer.querySelectorAll('[data-is-champion="1"]'));
+  const matchCards = Array.from(stage.querySelectorAll('[data-ko-match-card="1"], .ko-bracket-card:not([data-is-champion="1"])'));
+  const championCards = Array.from(stage.querySelectorAll('[data-is-champion="1"]'));
 
-  // Reset heights so each card measures at its natural content-driven dimensions
   matchCards.forEach((el) => {
     el.style.height = '';
   });
@@ -2172,7 +2326,6 @@ export function layoutKnockoutBracketStage() {
     el.style.height = '';
   });
 
-  // Determine the largest match card height
   let maxMatchCardHeight = 0;
   matchCards.forEach((el) => {
     const h = el.offsetHeight || 0;
@@ -2181,7 +2334,6 @@ export function layoutKnockoutBracketStage() {
     }
   });
 
-  // Apply the largest card height to all match cards (champion card remains natural size)
   if (maxMatchCardHeight > 0) {
     matchCards.forEach((el) => {
       el.style.height = `${maxMatchCardHeight}px`;
@@ -2204,13 +2356,19 @@ export function layoutKnockoutBracketStage() {
   const cardWidth = cardEls[0].offsetWidth || 164;
   const headerRowHeight = headerEls.reduce((maxH, el) => Math.max(maxH, el.offsetHeight || 24), 24);
   const hasWinnerColumn = Boolean(stage.querySelector('[data-is-champion="1"]'));
+  const rawR1Targets = stage.getAttribute('data-r1-feed-targets');
+  const r1FeedTargets = rawR1Targets
+    ? rawR1Targets.split(',').map(v => parseInt(v, 10)).filter(n => !isNaN(n))
+    : undefined;
   const layout = computeKnockoutBracketLayout(roundCardHeights, cardWidth, {
     r1Gap: 4,
     colGap: 16,
     minVertClearance: 3,
     minPrev2Gap: 4,
     headerRowHeight,
-    hasWinnerColumn
+    hasWinnerColumn,
+    allowAllHalvingTuck: Boolean(options.allowAllHalvingTuck),
+    r1FeedTargets
   });
 
   stage.style.width = `${layout.stageWidth}px`;
@@ -2236,6 +2394,7 @@ export function layoutKnockoutBracketStage() {
   }
 
   if (svg) {
+    const activeStrokeColor = options.activeStrokeColor || '#10b981';
     svg.setAttribute('width', String(layout.stageWidth));
     svg.setAttribute('height', String(layout.stageHeight));
     svg.setAttribute('viewBox', `0 0 ${layout.stageWidth} ${layout.stageHeight}`);
@@ -2244,7 +2403,7 @@ export function layoutKnockoutBracketStage() {
     layout.connectors.forEach((conn) => {
       const feederEl = cardElMatrix[conn.fromRound]?.[conn.fromMatch];
       const hasWinner = Boolean(feederEl && feederEl.getAttribute('data-has-winner') === '1');
-      const strokeColor = hasWinner ? '#10b981' : '#94a3b8';
+      const strokeColor = hasWinner ? activeStrokeColor : '#94a3b8';
       const strokeWidth = hasWinner ? '2' : '1.5';
       const pathMarkup = `<path d="${conn.pathD}" fill="none" stroke="${strokeColor}" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round" />`;
       if (hasWinner) {
@@ -2254,6 +2413,24 @@ export function layoutKnockoutBracketStage() {
       }
     });
     svg.innerHTML = pendingPaths.join('') + activePaths.join('');
+  }
+}
+
+export function layoutKnockoutBracketStage() {
+  const winnersStage = document.getElementById('koMainBracketStage');
+  const winnersSvg = document.getElementById('koBracketLinesSvg');
+  layoutSingleBracketStage(winnersStage, winnersSvg, {
+    activeStrokeColor: '#10b981',
+    allowAllHalvingTuck: false
+  });
+
+  const losersStage = document.getElementById('koLosersBracketStage');
+  const losersSvg = document.getElementById('koLosersBracketLinesSvg');
+  if (losersStage) {
+    layoutSingleBracketStage(losersStage, losersSvg, {
+      activeStrokeColor: '#6366f1',
+      allowAllHalvingTuck: true
+    });
   }
 
   updateBracketTopScrollbarWidth();
@@ -2405,6 +2582,7 @@ export function syncTournamentFormatViewVisibility() {
   const btnSectionPlay = document.getElementById('viewSectionPlayBtn');
   const btnSectionPlayScorecard = document.getElementById('viewSectionPlayScorecardBtn');
   const btnPostSectionBracket = document.getElementById('viewPostSectionBracketBtn');
+  const btnPostSectionScorecard = document.getElementById('viewPostSectionScorecardBtn');
   const btnTieBreakResults = document.getElementById('viewTieBreakResultsBtn');
 
   const matchCardsEl = document.getElementById('matchCardsContainer');
@@ -2418,7 +2596,7 @@ export function syncTournamentFormatViewVisibility() {
   const allButtons = [
     btnTabs, btnMatrix, btnBracket, btnBracketScorecard,
     btnDoubleLifeBracket, btnDoubleLifeWinningLoser, btnDoubleLifeScorecard,
-    btnSectionPlay, btnSectionPlayScorecard, btnPostSectionBracket, btnTieBreakResults
+    btnSectionPlay, btnSectionPlayScorecard, btnPostSectionBracket, btnPostSectionScorecard, btnTieBreakResults
   ];
 
   allButtons.forEach(b => {
@@ -2472,6 +2650,7 @@ export function syncTournamentFormatViewVisibility() {
     if (btnSectionPlay) { btnSectionPlay.classList.remove('hidden'); btnSectionPlay.className = state.viewMode === 'sectionPlay' ? activeClass : inactiveClass; }
     if (btnSectionPlayScorecard) { btnSectionPlayScorecard.classList.remove('hidden'); btnSectionPlayScorecard.className = state.viewMode === 'sectionPlayScorecard' ? activeClass : inactiveClass; }
     if (btnPostSectionBracket) { btnPostSectionBracket.classList.remove('hidden'); btnPostSectionBracket.className = state.viewMode === 'postSectionBracket' ? activeClass : inactiveClass; }
+    if (btnPostSectionScorecard) { btnPostSectionScorecard.classList.remove('hidden'); btnPostSectionScorecard.className = state.viewMode === 'postSectionScorecard' ? activeClass : inactiveClass; }
     if (btnTieBreakResults) {
       btnTieBreakResults.classList.remove('hidden');
       btnTieBreakResults.className = state.viewMode === 'tieBreakResults'
@@ -2482,6 +2661,7 @@ export function syncTournamentFormatViewVisibility() {
       state.viewMode !== 'sectionPlay' &&
       state.viewMode !== 'sectionPlayScorecard' &&
       state.viewMode !== 'postSectionBracket' &&
+      state.viewMode !== 'postSectionScorecard' &&
       state.viewMode !== 'tieBreakResults'
     ) {
       state.viewMode = 'sectionPlay';
@@ -2526,6 +2706,9 @@ export function syncTournamentFormatViewVisibility() {
   } else if (state.viewMode === 'postSectionBracket' && tFormat === 'sectionKnockout') {
     if (bracketEl) bracketEl.classList.remove('hidden');
     renderPostSectionBracketView();
+  } else if (state.viewMode === 'postSectionScorecard' && tFormat === 'sectionKnockout') {
+    if (modeScorecardsEl) modeScorecardsEl.classList.remove('hidden');
+    renderPostSectionBracketScorecards();
   } else if (state.viewMode === 'tieBreakResults' && tFormat === 'sectionKnockout') {
     if (tieBreakResultsEl) tieBreakResultsEl.classList.remove('hidden');
     renderTieBreakResultsView();
@@ -2626,37 +2809,6 @@ export function syncBalancingModeUI() {
     }
   }
 
-  if (isSectionKnockout) {
-    state.balancingMode = 'byes';
-    if (byesLockedChip) {
-      byesLockedChip.classList.remove('hidden');
-      byesLockedChip.classList.add('inline-flex');
-    }
-    if (labelOpt) {
-      labelOpt.className = 'relative flex p-4 rounded-xl border-2 cursor-not-allowed transition-all bg-slate-100/80 border-slate-200 opacity-55';
-    }
-    if (radioOpt) {
-      radioOpt.checked = false;
-      radioOpt.disabled = true;
-    }
-    if (labelBye) {
-      labelBye.className = 'relative flex p-4 rounded-xl border-2 cursor-pointer transition-all bg-amber-50/70 border-amber-500 shadow-sm';
-    }
-    if (radioBye) {
-      radioBye.checked = true;
-      radioBye.disabled = false;
-    }
-    if (reasonSpan && reasonText) {
-      reasonSpan.classList.remove('hidden');
-      reasonText.innerText = 'Section Play + Knockout requires Standard Byes to keep section sizes balanced.';
-    }
-    if (badge) {
-      badge.innerText = 'Standard Byes Active (Section Play)';
-      badge.className = 'text-xs px-3 py-1 rounded-full font-bold bg-amber-100 text-amber-800 border border-amber-200';
-    }
-    return;
-  }
-
   if (byesLockedChip) {
     byesLockedChip.classList.add('hidden');
     byesLockedChip.classList.remove('inline-flex');
@@ -2708,6 +2860,7 @@ export function updateUI() {
   const selectEl = document.getElementById('formatSelect');
   const badgeEl = document.getElementById('bestFitBadge');
   const textEl = document.getElementById('bestFitText');
+  const reasonEl = document.getElementById('bestFitReasonText');
 
   if (selectEl) {
     selectEl.value = state.isBestFitActive ? 'bestFit' : state.selectedFormat;
@@ -2716,8 +2869,13 @@ export function updateUI() {
   if (state.isBestFitActive && badgeEl && textEl) {
     const resolvedSpec = FORMAT_SPECS[state.selectedFormat] || FORMAT_SPECS.threeBowlTriples;
     textEl.innerText = `Best Fit: ${resolvedSpec.name}`;
+    if (reasonEl) {
+      reasonEl.innerText = resolution.reasonSummary || '';
+      reasonEl.classList.toggle('hidden', !resolution.reasonSummary);
+    }
     badgeEl.classList.remove('hidden');
   } else if (badgeEl) {
+    if (reasonEl) reasonEl.innerText = '';
     badgeEl.classList.add('hidden');
   }
 
@@ -2735,20 +2893,59 @@ export function updateUI() {
   state.schedule = generateSchedule();
 
   let hasInsufficientRinks = !!roundRobinRinkOverflowWarningActive;
-  if (!hasInsufficientRinks && state.selectedTournamentFormat === 'sectionKnockout') {
-    const availableRinksCount = getTotalConfiguredRinks();
-    const { rawSections } = getSectionPlayGroups();
-    const sectionMatchCounts = rawSections.map(sec => {
-      const n = sec.teams.length;
-      return n > 1 ? Math.floor(n / 2) : 0;
-    });
-    const totalConcurrentSectionMatches = sectionMatchCounts.reduce((a, b) => a + b, 0);
-    const maxSingleSectionMatches = sectionMatchCounts.reduce((a, b) => Math.max(a, b), 0);
-    if (availableRinksCount > 0 && totalConcurrentSectionMatches > availableRinksCount && maxSingleSectionMatches <= availableRinksCount) {
+  let insufficientRinksCustomMsg = '';
+  const activeCount = (resolution.solution && Array.isArray(resolution.solution.activeTeams))
+    ? resolution.solution.activeTeams.length
+    : 0;
+  const availableRinksCount = getTotalConfiguredRinks();
+
+  if (!hasInsufficientRinks && state.selectedTournamentFormat === 'sectionKnockout' && activeCount >= 2 && availableRinksCount > 0) {
+    const skRinkUsage = estimateSectionKnockoutRinkUsage(activeCount, state.selectedLifeSystem);
+    const postUsage = skRinkUsage.postBracketUsage;
+    const sectionNeedsWaves = skRinkUsage.sectionNeedsWaves;
+    const postNeedsWaves = skRinkUsage.postBracketNeedsWaves;
+
+    if (sectionNeedsWaves || postNeedsWaves) {
       hasInsufficientRinks = true;
+      const postStageParts = [];
+      if (postUsage.round1OverflowMatches > 0) {
+        postStageParts.push(`Round 1 (${postUsage.round1Matches} matches)`);
+      }
+      if (postUsage.round2OverflowMatches > 0) {
+        const r2Detail = postUsage.losersR1Matches > 0
+          ? `Round 2 (${postUsage.round2Matches} concurrent: ${postUsage.winnersR2Matches} Winners + ${postUsage.losersR1Matches} Losers)`
+          : `Round 2 (${postUsage.round2Matches} matches)`;
+        postStageParts.push(r2Detail);
+      }
+
+      if (sectionNeedsWaves && postNeedsWaves) {
+        insufficientRinksCustomMsg = `Section Play (${skRinkUsage.totalConcurrentSectionMatches} concurrent matches) and Post-Section Bracket ${postStageParts.join(' & ')} exceed your ${availableRinksCount} available rink${availableRinksCount === 1 ? '' : 's'}. Run overflowing rounds in waves.`;
+      } else if (sectionNeedsWaves) {
+        insufficientRinksCustomMsg = `Section Play has ${skRinkUsage.totalConcurrentSectionMatches} concurrent matches, exceeding your ${availableRinksCount} available rink${availableRinksCount === 1 ? '' : 's'}. Extra waves have been scheduled.`;
+      } else {
+        insufficientRinksCustomMsg = `Post-Section Bracket ${postStageParts.join(' & ')} exceed${postStageParts.length > 1 ? '' : 's'} your ${availableRinksCount} available rink${availableRinksCount === 1 ? '' : 's'}. Run bracket matches in waves.`;
+      }
+    }
+  } else if (!hasInsufficientRinks && state.selectedTournamentFormat === 'knockout' && activeCount >= 2 && availableRinksCount > 0) {
+    const koUsage = estimateKnockoutRinkUsage(activeCount, state.selectedLifeSystem);
+    if (koUsage.waveOverflowMatches > 0) {
+      hasInsufficientRinks = true;
+      const r1Exceeds = koUsage.round1OverflowMatches > 0;
+      const r2Exceeds = koUsage.round2OverflowMatches > 0;
+      const r2Label = koUsage.losersR1Matches > 0
+        ? `${koUsage.round2Matches} concurrent matches (${koUsage.winnersR2Matches} Winners + ${koUsage.losersR1Matches} Losers)`
+        : `${koUsage.round2Matches} matches`;
+
+      if (r1Exceeds && r2Exceeds) {
+        insufficientRinksCustomMsg = `Knockout Round 1 (${koUsage.round1Matches} matches) and Round 2 (${r2Label}) exceed your ${availableRinksCount} available rink${availableRinksCount === 1 ? '' : 's'}. Run overflowing rounds in waves.`;
+      } else if (r1Exceeds) {
+        insufficientRinksCustomMsg = `Knockout Round 1 has ${koUsage.round1Matches} matches, exceeding your ${availableRinksCount} available rink${availableRinksCount === 1 ? '' : 's'}. Run Round 1 matches in waves.`;
+      } else {
+        insufficientRinksCustomMsg = `Knockout Round 2 has ${r2Label}, exceeding your ${availableRinksCount} available rink${availableRinksCount === 1 ? '' : 's'}. Run Round 2 matches in waves.`;
+      }
     }
   }
-  checkInsufficientRinksWarning(hasInsufficientRinks);
+  checkInsufficientRinksWarning(hasInsufficientRinks, insufficientRinksCustomMsg);
 
   updateEstimatedMatchTime();
   renderMasterRosterTable();

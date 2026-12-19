@@ -355,17 +355,24 @@ export function closeSectionSizeWarningModal() {
   hideInlineRedBanner('sectionSizeWarning');
 }
 
-export function checkInsufficientRinksWarning(hasInsufficientRinks) {
+const DEFAULT_INSUFFICIENT_RINKS_MESSAGE = 'There are insufficient rinks available for all matches in a round. Extra rounds or sit-out byes have been scheduled to fit available rinks.';
+
+export function checkInsufficientRinksWarning(hasInsufficientRinks, customMessage = '') {
   const inlineBox = document.getElementById('insufficientRinksInlineWarning');
+  const msgEl = document.getElementById('insufficientRinksMessage');
   const ruleInlineBox = document.getElementById('tournamentRuleInlineWarning');
   if (!inlineBox) return;
 
   if (!hasInsufficientRinks || (ruleInlineBox && !ruleInlineBox.classList.contains('hidden'))) {
     inlineBox.classList.add('hidden');
+    if (msgEl) msgEl.innerText = DEFAULT_INSUFFICIENT_RINKS_MESSAGE;
     syncInlineWarningsColumnVisibility();
     return;
   }
 
+  if (msgEl) {
+    msgEl.innerText = customMessage || DEFAULT_INSUFFICIENT_RINKS_MESSAGE;
+  }
   inlineBox.classList.remove('hidden');
   syncInlineWarningsColumnVisibility();
 }

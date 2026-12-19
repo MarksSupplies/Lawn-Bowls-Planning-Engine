@@ -10,7 +10,14 @@ import {
   getConfiguredGreens,
   setRoundRobinRinkOverflowWarningActive
 } from "../state/store.js";
-import { calculateEqualTeamBowlDistribution } from "./rules.js";
+import {
+  calculateEqualTeamBowlDistribution,
+  resolveEffectiveSectionSize,
+  calculateAdjustedSectionQualifyingSpots,
+  parseTeamIndexFromLabel
+} from "./rules.js";
+
+export { resolveEffectiveSectionSize, calculateAdjustedSectionQualifyingSpots };
 
 export function generateSchedule() {
   setRoundRobinRinkOverflowWarningActive(false);
@@ -539,7 +546,17 @@ export function isSectionPlayByeGame(teamLabel, matchNum) {
   const entry = teamScheduleMap[actualTeamLabel];
   if (!entry || !entry.games) return false;
   const gameInfo = entry.games[matchNum - 1];
-  return !!(gameInfo && gameInfo.isBye);
+  return !!(gameInfo && gameInfo.isBye && !gameInfo.isWaveBye);
+}
+
+export function isSectionPlayWaveByeGame(teamLabel, matchNum) {
+  if (!teamLabel || !teamLabel.startsWith('SEC_SC_')) return false;
+  const actualTeamLabel = teamLabel.replace(/^SEC_SC_/, '');
+  const { teamScheduleMap } = generateSectionPlayScheduleData();
+  const entry = teamScheduleMap[actualTeamLabel];
+  if (!entry || !entry.games) return false;
+  const gameInfo = entry.games[matchNum - 1];
+  return !!(gameInfo && gameInfo.isWaveBye);
 }
 
 export function getOutcomePoints(outcome, winPoints, drawPoints) {
@@ -558,43 +575,7 @@ export function calculateSectionPlayTeams() {
   return [];
 }
 
-export function resolveEffectiveSectionSize(totalTeamsCount) {
-  const rawSetting = state.selectedSectionSize || 'bestMatch';
-  if (rawSetting !== 'bestMatch') {
-    return Math.max(2, parseInt(rawSetting, 10) || 4);
-  }
-  if (totalTeamsCount <= 4) return Math.max(2, totalTeamsCount);
 
-  const qualMap = { top1: 1, top2: 2, top3: 3, top4: 4 };
-  const qualCount = qualMap[state.selectedSectionQualifying] || 2;
-
-  let bestSize = 4;
-  let bestScore = Infinity;
-
-  for (let size = 2; size <= 5; size++) {
-    const numSec = Math.max(1, Math.ceil(totalTeamsCount / size));
-    const maxTeamsInAnySection = Math.ceil(totalTeamsCount / numSec);
-
-    if (maxTeamsInAnySection >= 6) continue;
-
-    const minTeamsInAnySection = Math.floor(totalTeamsCount / numSec);
-    const rem = totalTeamsCount % numSec;
-    const { targetTotalSpots } = calculateAdjustedSectionQualifyingSpots(totalTeamsCount, numSec, qualCount);
-    const qualRem = targetTotalSpots % numSec;
-    const desiredTotalQual = numSec * qualCount;
-    const qualDiff = Math.abs(targetTotalSpots - desiredTotalQual);
-
-    const isPreferred3or4 = (maxTeamsInAnySection === 3 || maxTeamsInAnySection === 4) && (minTeamsInAnySection === 3 || minTeamsInAnySection === 4);
-    const prefPenalty = isPreferred3or4 ? 0 : (size === 3 || size === 4 ? 15 : 40);
-    const score = (qualRem * 100) + (qualDiff * 15) + (rem * 10) + prefPenalty;
-
-    if (score < bestScore) {
-      bestScore = score;
-      bestSize = size;
-    }
-  }
-  return bestSize;
-}
 
 export function getSectionPlayGroups() {
   const teams = calculateSectionPlayTeams();
@@ -710,7 +691,7 @@ export function buildSectionRoundRobinPairings(sectionTeams, sectionLetter) {
       const teamA = roundList[m];
       const teamB = roundList[n - 1 - m];
       if (teamA && teamB) {
-        pairings.push({ sectionLetter, teamA, teamB });
+        pairings.push({ sectionLetter, roundNum: r + 1, teamA, teamB });
       }
     }
     rot.unshift(rot.pop());
@@ -718,27 +699,31 @@ export function buildSectionRoundRobinPairings(sectionTeams, sectionLetter) {
   return pairings;
 }
 
-export function generateSectionPlayScheduleData() {
+export function generateSectionPlayScheduleData(options = {}) {
   const {
     teams,
-    paddedSections,
-    numSections,
-    largestSectionCount
+    paddedSections
   } = getSectionPlayGroups();
 
   if (teams.length === 0) {
     return { sections: [], teamScheduleMap: {} };
   }
 
-  const availableRinkSlots = getAvailablePriorityRinkSlots();
-  const totalRinksCount = Math.max(1, availableRinkSlots.length);
+  const availableRinkSlots = Array.isArray(options.availableRinkSlots) && options.availableRinkSlots.length > 0
+    ? options.availableRinkSlots
+    : getAvailablePriorityRinkSlots();
+  const totalRinksCount = Math.max(
+    1,
+    parseInt(options.availableRinksCount, 10) || availableRinkSlots.length || 1
+  );
 
   const sections = [];
   const remainingMatchesBySection = [];
   const teamScheduleMap = {};
   const gamesScheduledCount = {};
   const teamRinkUsageHistory = {};
-  const maxGamesPerTeam = Math.max(0, largestSectionCount - 1);
+  const teamOrderIndexByLabel = new Map();
+  const orderedActiveTeams = [];
 
   paddedSections.forEach(({ sectionLetter, teams: paddedSectionTeams }) => {
     paddedSectionTeams.forEach(t => {
@@ -750,6 +735,8 @@ export function generateSectionPlayScheduleData() {
         };
         gamesScheduledCount[t.label] = 0;
         teamRinkUsageHistory[t.label] = {};
+        teamOrderIndexByLabel.set(t.label, parseTeamIndexFromLabel(t.label));
+        orderedActiveTeams.push(t);
       }
     });
 
@@ -758,87 +745,139 @@ export function generateSectionPlayScheduleData() {
   });
 
   let nextRinkPoolCursor = 0;
+  let retainedWaveByePriority = new Set();
+  let safetyCounter = 0;
+  const maxWaves = Math.max(100, orderedActiveTeams.length * 10);
 
-  for (let targetGameNum = 1; targetGameNum <= maxGamesPerTeam; targetGameNum++) {
-    let safetyCounter = 0;
-    while (safetyCounter < 500) {
-      safetyCounter++;
+  while (remainingMatchesBySection.some(list => list.length > 0) && safetyCounter < maxWaves) {
+    safetyCounter++;
 
-      const anyTeamNeedsTargetGame = sections.some((sec, sIdx) =>
-        remainingMatchesBySection[sIdx].length > 0 &&
-        sec.teams.some(t => !t.isBye && gamesScheduledCount[t.label] < targetGameNum)
-      );
-      if (!anyTeamNeedsTargetGame) break;
+    const waveRealCandidates = [];
+    remainingMatchesBySection.forEach((remList, sIdx) => {
+      remList.forEach((m, matchIdx) => {
+        if (m.teamA.isBye || m.teamB.isBye) return;
+        waveRealCandidates.push({ sIdx, matchIdx, match: m });
+      });
+    });
 
-      const waveMatches = [];
-      const busyTeamsInWave = new Set();
+    waveRealCandidates.sort((a, b) => {
+      const mA = a.match;
+      const mB = b.match;
+      const prioA = (retainedWaveByePriority.has(mA.teamA.label) ? 1 : 0) + (retainedWaveByePriority.has(mA.teamB.label) ? 1 : 0);
+      const prioB = (retainedWaveByePriority.has(mB.teamA.label) ? 1 : 0) + (retainedWaveByePriority.has(mB.teamB.label) ? 1 : 0);
+      if (prioB !== prioA) return prioB - prioA;
 
-      for (let sIdx = 0; sIdx < numSections; sIdx++) {
-        if (waveMatches.length >= totalRinksCount) break;
-        const remList = remainingMatchesBySection[sIdx];
-        const matchIdx = remList.findIndex(m =>
-          !busyTeamsInWave.has(m.teamA.label) &&
-          !busyTeamsInWave.has(m.teamB.label) &&
-          ((!m.teamA.isBye && gamesScheduledCount[m.teamA.label] < targetGameNum) ||
-           (!m.teamB.isBye && gamesScheduledCount[m.teamB.label] < targetGameNum))
-        );
-        if (matchIdx !== -1) {
-          const [chosenMatch] = remList.splice(matchIdx, 1);
-          busyTeamsInWave.add(chosenMatch.teamA.label);
-          busyTeamsInWave.add(chosenMatch.teamB.label);
-          waveMatches.push(chosenMatch);
+      const gamesSumA = gamesScheduledCount[mA.teamA.label] + gamesScheduledCount[mA.teamB.label];
+      const gamesSumB = gamesScheduledCount[mB.teamA.label] + gamesScheduledCount[mB.teamB.label];
+      if (gamesSumA !== gamesSumB) return gamesSumA - gamesSumB;
+
+      const minGamesA = Math.min(gamesScheduledCount[mA.teamA.label], gamesScheduledCount[mA.teamB.label]);
+      const minGamesB = Math.min(gamesScheduledCount[mB.teamA.label], gamesScheduledCount[mB.teamB.label]);
+      if (minGamesA !== minGamesB) return minGamesA - minGamesB;
+
+      if (mA.roundNum !== mB.roundNum) return mA.roundNum - mB.roundNum;
+
+      const idxA1 = teamOrderIndexByLabel.get(mA.teamA.label) ?? 0;
+      const idxA2 = teamOrderIndexByLabel.get(mA.teamB.label) ?? 0;
+      const maxA = Math.max(idxA1, idxA2);
+      const minA = Math.min(idxA1, idxA2);
+
+      const idxB1 = teamOrderIndexByLabel.get(mB.teamA.label) ?? 0;
+      const idxB2 = teamOrderIndexByLabel.get(mB.teamB.label) ?? 0;
+      const maxB = Math.max(idxB1, idxB2);
+      const minB = Math.min(idxB1, idxB2);
+
+      if (maxA !== maxB) return maxA - maxB;
+      return minA - minB;
+    });
+
+    const waveRealMatches = [];
+    const busyTeamsInWave = new Set();
+    const removedIndicesBySection = new Map();
+
+    for (let i = 0; i < waveRealCandidates.length && waveRealMatches.length < totalRinksCount; i++) {
+      const cand = waveRealCandidates[i];
+      const m = cand.match;
+      if (busyTeamsInWave.has(m.teamA.label) || busyTeamsInWave.has(m.teamB.label)) continue;
+
+      busyTeamsInWave.add(m.teamA.label);
+      busyTeamsInWave.add(m.teamB.label);
+      waveRealMatches.push(m);
+      if (!removedIndicesBySection.has(cand.sIdx)) {
+        removedIndicesBySection.set(cand.sIdx, new Set());
+      }
+      removedIndicesBySection.get(cand.sIdx).add(cand.matchIdx);
+    }
+
+    removedIndicesBySection.forEach((idxSet, sIdx) => {
+      remainingMatchesBySection[sIdx] = remainingMatchesBySection[sIdx].filter((_, idx) => !idxSet.has(idx));
+    });
+
+    const activeTeamsWithRemaining = new Set();
+    remainingMatchesBySection.forEach(list => {
+      list.forEach(m => {
+        if (!m.teamA.isBye) activeTeamsWithRemaining.add(m.teamA.label);
+        if (!m.teamB.isBye) activeTeamsWithRemaining.add(m.teamB.label);
+      });
+    });
+
+    let minGamesAmongRemaining = Infinity;
+    activeTeamsWithRemaining.forEach(lbl => {
+      minGamesAmongRemaining = Math.min(minGamesAmongRemaining, gamesScheduledCount[lbl] || 0);
+    });
+    if (!isFinite(minGamesAmongRemaining)) minGamesAmongRemaining = 0;
+
+    const waveByeMatches = [];
+    remainingMatchesBySection.forEach((remList, sIdx) => {
+      const kept = [];
+      for (let i = 0; i < remList.length; i++) {
+        const m = remList[i];
+        const isByeMatch = !!(m.teamA.isBye || m.teamB.isBye);
+        if (!isByeMatch) {
+          kept.push(m);
+          continue;
+        }
+        const activeTeam = m.teamA.isBye ? m.teamB : m.teamA;
+        const canTakeByeThisWave = !busyTeamsInWave.has(activeTeam.label) &&
+          (waveRealMatches.length === 0 || (gamesScheduledCount[activeTeam.label] || 0) <= minGamesAmongRemaining);
+        if (canTakeByeThisWave) {
+          busyTeamsInWave.add(activeTeam.label);
+          waveByeMatches.push(m);
+        } else {
+          kept.push(m);
         }
       }
+      remainingMatchesBySection[sIdx] = kept;
+    });
 
-      while (waveMatches.length < totalRinksCount) {
-        let addedInPass = false;
-        for (let sIdx = 0; sIdx < numSections; sIdx++) {
-          if (waveMatches.length >= totalRinksCount) break;
-          const remList = remainingMatchesBySection[sIdx];
-          const matchIdx = remList.findIndex(m =>
-            !busyTeamsInWave.has(m.teamA.label) &&
-            !busyTeamsInWave.has(m.teamB.label) &&
-            ((!m.teamA.isBye && gamesScheduledCount[m.teamA.label] < targetGameNum) ||
-             (!m.teamB.isBye && gamesScheduledCount[m.teamB.label] < targetGameNum))
-          );
-          if (matchIdx !== -1) {
-            const [chosenMatch] = remList.splice(matchIdx, 1);
-            busyTeamsInWave.add(chosenMatch.teamA.label);
-            busyTeamsInWave.add(chosenMatch.teamB.label);
-            waveMatches.push(chosenMatch);
-            addedInPass = true;
-          }
-        }
-        if (!addedInPass) break;
-      }
+    if (waveRealMatches.length === 0 && waveByeMatches.length === 0) {
+      break;
+    }
 
-      if (waveMatches.length === 0) break;
-
+    if (waveRealMatches.length > 0) {
       const waveSlots = [];
-      for (let i = 0; i < waveMatches.length; i++) {
-        waveSlots.push(availableRinkSlots[(nextRinkPoolCursor + i) % totalRinksCount]);
+      for (let i = 0; i < waveRealMatches.length; i++) {
+        waveSlots.push(availableRinkSlots[(nextRinkPoolCursor + i) % availableRinkSlots.length] || { green: 'A', rink: (i + 1) });
       }
-      nextRinkPoolCursor = (nextRinkPoolCursor + waveMatches.length) % totalRinksCount;
+      nextRinkPoolCursor = (nextRinkPoolCursor + waveRealMatches.length) % Math.max(1, availableRinkSlots.length);
 
       const usedSlotIndices = new Set();
-
-      const orderedMatchIndices = waveMatches
+      const orderedMatchIndices = waveRealMatches
         .map((_, idx) => idx)
         .sort((idxA, idxB) => {
-          const mA = waveMatches[idxA];
-          const mB = waveMatches[idxB];
-          const histA = (mA.teamA.isBye ? 0 : Object.keys(teamRinkUsageHistory[mA.teamA.label]).length) +
-                        (mA.teamB.isBye ? 0 : Object.keys(teamRinkUsageHistory[mA.teamB.label]).length);
-          const histB = (mB.teamA.isBye ? 0 : Object.keys(teamRinkUsageHistory[mB.teamA.label]).length) +
-                        (mB.teamB.isBye ? 0 : Object.keys(teamRinkUsageHistory[mB.teamB.label]).length);
+          const mA = waveRealMatches[idxA];
+          const mB = waveRealMatches[idxB];
+          const histA = Object.keys(teamRinkUsageHistory[mA.teamA.label]).length +
+                        Object.keys(teamRinkUsageHistory[mA.teamB.label]).length;
+          const histB = Object.keys(teamRinkUsageHistory[mB.teamA.label]).length +
+                        Object.keys(teamRinkUsageHistory[mB.teamB.label]).length;
           if (histB !== histA) return histB - histA;
           return idxA - idxB;
         });
 
-      const assignedSlotForMatch = new Array(waveMatches.length);
-
+      const assignedSlotForMatch = new Array(waveRealMatches.length);
       orderedMatchIndices.forEach((mIdx) => {
-        const match = waveMatches[mIdx];
+        const match = waveRealMatches[mIdx];
         let bestSlotIdx = -1;
         let bestPenalty = Infinity;
 
@@ -846,8 +885,8 @@ export function generateSectionPlayScheduleData() {
           if (usedSlotIndices.has(slotIdx)) continue;
           const slot = waveSlots[slotIdx];
           const rinkKey = `G${slot.green}-R${slot.rink}`;
-          const visitsA = match.teamA.isBye ? 0 : (teamRinkUsageHistory[match.teamA.label][rinkKey] || 0);
-          const visitsB = match.teamB.isBye ? 0 : (teamRinkUsageHistory[match.teamB.label][rinkKey] || 0);
+          const visitsA = teamRinkUsageHistory[match.teamA.label][rinkKey] || 0;
+          const visitsB = teamRinkUsageHistory[match.teamB.label][rinkKey] || 0;
           const repeatPenalty = ((visitsA * visitsA) + (visitsB * visitsB)) * 100 + ((visitsA + visitsB) * 10);
 
           if (repeatPenalty < bestPenalty) {
@@ -856,44 +895,75 @@ export function generateSectionPlayScheduleData() {
           }
         }
 
+        if (bestSlotIdx === -1) bestSlotIdx = 0;
         usedSlotIndices.add(bestSlotIdx);
         assignedSlotForMatch[mIdx] = waveSlots[bestSlotIdx];
       });
 
-      waveMatches.forEach((match, mIdx) => {
-        const isByeMatch = !!(match.teamA.isBye || match.teamB.isBye);
-        const chosenSlot = assignedSlotForMatch[mIdx] || availableRinkSlots[0];
+      waveRealMatches.forEach((match, mIdx) => {
+        const chosenSlot = assignedSlotForMatch[mIdx] || availableRinkSlots[0] || { green: 'A', rink: 1 };
         const rinkKey = `G${chosenSlot.green}-R${chosenSlot.rink}`;
 
-        if (!match.teamA.isBye) {
-          if (!isByeMatch) {
-            teamRinkUsageHistory[match.teamA.label][rinkKey] = (teamRinkUsageHistory[match.teamA.label][rinkKey] || 0) + 1;
-          }
-          gamesScheduledCount[match.teamA.label] += 1;
-          teamScheduleMap[match.teamA.label].games.push({
-            gameNum: gamesScheduledCount[match.teamA.label],
-            green: isByeMatch ? '--' : chosenSlot.green,
-            rink: isByeMatch ? '--' : chosenSlot.rink,
-            opponent: match.teamB.isBye ? 'BYE' : match.teamB.label,
-            isBye: match.teamB.isBye
-          });
-        }
+        teamRinkUsageHistory[match.teamA.label][rinkKey] = (teamRinkUsageHistory[match.teamA.label][rinkKey] || 0) + 1;
+        gamesScheduledCount[match.teamA.label] += 1;
+        teamScheduleMap[match.teamA.label].games.push({
+          gameNum: gamesScheduledCount[match.teamA.label],
+          green: chosenSlot.green,
+          rink: chosenSlot.rink,
+          opponent: match.teamB.label,
+          isBye: false,
+          isWaveBye: false
+        });
 
-        if (!match.teamB.isBye) {
-          if (!isByeMatch) {
-            teamRinkUsageHistory[match.teamB.label][rinkKey] = (teamRinkUsageHistory[match.teamB.label][rinkKey] || 0) + 1;
-          }
-          gamesScheduledCount[match.teamB.label] += 1;
-          teamScheduleMap[match.teamB.label].games.push({
-            gameNum: gamesScheduledCount[match.teamB.label],
-            green: isByeMatch ? '--' : chosenSlot.green,
-            rink: isByeMatch ? '--' : chosenSlot.rink,
-            opponent: match.teamA.isBye ? 'BYE' : match.teamA.label,
-            isBye: match.teamA.isBye
-          });
-        }
+        teamRinkUsageHistory[match.teamB.label][rinkKey] = (teamRinkUsageHistory[match.teamB.label][rinkKey] || 0) + 1;
+        gamesScheduledCount[match.teamB.label] += 1;
+        teamScheduleMap[match.teamB.label].games.push({
+          gameNum: gamesScheduledCount[match.teamB.label],
+          green: chosenSlot.green,
+          rink: chosenSlot.rink,
+          opponent: match.teamA.label,
+          isBye: false,
+          isWaveBye: false
+        });
       });
     }
+
+    waveByeMatches.forEach((match) => {
+      const activeTeam = match.teamA.isBye ? match.teamB : match.teamA;
+      gamesScheduledCount[activeTeam.label] += 1;
+      teamScheduleMap[activeTeam.label].games.push({
+        gameNum: gamesScheduledCount[activeTeam.label],
+        green: '--',
+        rink: '--',
+        opponent: 'BYE',
+        isBye: true,
+        isWaveBye: false
+      });
+    });
+
+    const teamsStillNeedingMatchesAfterWave = new Set();
+    remainingMatchesBySection.forEach(list => {
+      list.forEach(m => {
+        if (!m.teamA.isBye) teamsStillNeedingMatchesAfterWave.add(m.teamA.label);
+        if (!m.teamB.isBye) teamsStillNeedingMatchesAfterWave.add(m.teamB.label);
+      });
+    });
+
+    const nextRetainedWaveByePriority = new Set();
+    orderedActiveTeams.forEach((t) => {
+      if (!busyTeamsInWave.has(t.label) && teamsStillNeedingMatchesAfterWave.has(t.label)) {
+        teamScheduleMap[t.label].games.push({
+          gameNum: null,
+          green: 'BYE',
+          rink: 'WAVE',
+          opponent: 'WAVE BYE',
+          isBye: false,
+          isWaveBye: true
+        });
+        nextRetainedWaveByePriority.add(t.label);
+      }
+    });
+    retainedWaveByePriority = nextRetainedWaveByePriority;
   }
 
   return { sections, teamScheduleMap };
@@ -913,17 +983,283 @@ export function getBracketSeedingOrderForSize(size) {
   return seeds;
 }
 
-export function buildKnockoutBracketTeamScheduleMap(knockoutTeams, bracketSize, baseBracketRounds, lifeSys = 'singleLife') {
+function getKnockoutWaveSortPos(teamObj, fallbackIdx = 0) {
+  if (!teamObj || teamObj.isBye) return -1;
+  const lbl = String(teamObj.label || '').trim();
+  if (/^Team\s+[A-Z]+$/i.test(lbl)) {
+    const suffix = lbl.replace(/^Team\s+/i, '').toUpperCase();
+    return parseTeamIndexFromLabel(`Team ${suffix}`);
+  }
+  const numMatch = lbl.match(/^Team\s+(\d+)$/i);
+  if (numMatch) {
+    return Math.max(0, (parseInt(numMatch[1], 10) || 1) - 1);
+  }
+  const secMatch = lbl.match(/^Section\s+([A-Z])\s+#(\d+)$/i);
+  if (secMatch) {
+    const secIdx = secMatch[1].toUpperCase().charCodeAt(0) - 65;
+    const rankNum = parseInt(secMatch[2], 10) || 1;
+    return (rankNum * 100) + secIdx;
+  }
+  const qualMatch = lbl.match(/^Qualifier\s+(\d+)$/i);
+  if (qualMatch) {
+    return Math.max(0, (parseInt(qualMatch[1], 10) || 1) - 1);
+  }
+  return fallbackIdx;
+}
+
+export function computeKnockoutStageScheduleData(knockoutTeams, bracketSize, baseBracketRounds, lifeSys = 'singleLife', options = {}) {
+  const safeTeams = Array.isArray(knockoutTeams) ? knockoutTeams.filter(t => t && !t.isBye) : [];
   const seedOrder = getBracketSeedingOrderForSize(bracketSize);
   const seededSlots = seedOrder.map(seedNum => {
     const teamIdx = seedNum - 1;
-    return teamIdx < knockoutTeams.length ? knockoutTeams[teamIdx] : { label: 'BYE', isBye: true };
+    return teamIdx < safeTeams.length ? safeTeams[teamIdx] : { label: 'BYE', isBye: true };
   });
+
+  const configuredSlots = Array.isArray(options.availableRinkSlots) && options.availableRinkSlots.length > 0
+    ? options.availableRinkSlots
+    : getAvailablePriorityRinkSlots();
+  const explicitRinksCount = parseInt(options.availableRinksCount, 10);
+  const totalRinksCount = Math.max(
+    1,
+    !isNaN(explicitRinksCount) && explicitRinksCount > 0 ? explicitRinksCount : (configuredSlots.length || 1)
+  );
+  const availableRinkSlots = configuredSlots.length >= totalRinksCount
+    ? configuredSlots.slice(0, totalRinksCount)
+    : Array.from({ length: totalRinksCount }, (_, idx) => configuredSlots[idx % Math.max(1, configuredSlots.length)] || { green: 'A', rink: idx + 1 });
+
+  const teamWavePosByLabel = new Map();
+  safeTeams.forEach((t, idx) => {
+    teamWavePosByLabel.set(t.label, getKnockoutWaveSortPos(t, idx));
+  });
+
+  const isSingleLife = (lifeSys === 'singleLife');
+  const isPlateDoubleLife = (lifeSys === 'doubleLifePlate');
+
+  const winnersRounds = [];
+  const wSubtreePositions = [];
+  let currentMatchCount = bracketSize / 2;
+
+  for (let r = 0; r < baseBracketRounds; r++) {
+    const roundNum = r + 1;
+    const matches = [];
+    const roundPositions = [];
+
+    for (let m = 0; m < currentMatchCount; m++) {
+      const matchId = `R${roundNum}-M${m + 1}`;
+      if (r === 0) {
+        const slotA = seededSlots[m * 2];
+        const slotB = seededSlots[m * 2 + 1];
+        const isByeMatch = !!(slotA.isBye || slotB.isBye);
+        const positions = [];
+        if (slotA && !slotA.isBye) positions.push(teamWavePosByLabel.get(slotA.label) ?? (m * 2));
+        if (slotB && !slotB.isBye) positions.push(teamWavePosByLabel.get(slotB.label) ?? (m * 2 + 1));
+        roundPositions.push(positions);
+        matches.push({
+          matchId,
+          teamA: slotA,
+          teamB: slotB,
+          isByeMatch
+        });
+      } else {
+        const leftPos = (wSubtreePositions[r - 1] && wSubtreePositions[r - 1][m * 2]) || [];
+        const rightPos = (wSubtreePositions[r - 1] && wSubtreePositions[r - 1][m * 2 + 1]) || [];
+        roundPositions.push([...leftPos, ...rightPos]);
+        matches.push({
+          matchId,
+          teamA: null,
+          teamB: null,
+          isByeMatch: false
+        });
+      }
+    }
+
+    winnersRounds.push({ roundNum, matches });
+    wSubtreePositions.push(roundPositions);
+    currentMatchCount /= 2;
+  }
+
+  const realW1MatchesMeta = [];
+  winnersRounds[0].matches.forEach((m, idx) => {
+    if (!m.isByeMatch) realW1MatchesMeta.push({ matchId: m.matchId, w1Idx: idx });
+  });
+
+  const losersResult = !isSingleLife
+    ? buildDoubleEliminationLosersRounds(winnersRounds, () => ({ winner: '' }), isPlateDoubleLife)
+    : { losersRounds: [], losersChampion: null, r1FeedTargets: [] };
+  const losersRounds = losersResult.losersRounds || [];
+  const r1FeedTargets = losersResult.r1FeedTargets || [];
+  const losersRoundsCount = losersRounds.length;
+
+  const lSubtreePositions = [];
+  for (let lrIdx = 0; lrIdx < losersRoundsCount; lrIdx++) {
+    const lr = lrIdx + 1;
+    const lrMatches = losersRounds[lrIdx].matches || [];
+    const lrPosList = [];
+
+    if (lr === 1) {
+      if (realW1MatchesMeta.length > 0 && realW1MatchesMeta.length < winnersRounds[0].matches.length) {
+        for (let m = 0; m < lrMatches.length; m++) {
+          const metaA = realW1MatchesMeta[m * 2];
+          const metaB = realW1MatchesMeta[m * 2 + 1];
+          const posA = metaA ? (wSubtreePositions[0][metaA.w1Idx] || []) : [];
+          const posB = metaB ? (wSubtreePositions[0][metaB.w1Idx] || []) : [];
+          lrPosList.push([...posA, ...posB]);
+        }
+      } else {
+        for (let m = 0; m < lrMatches.length; m++) {
+          const posA = wSubtreePositions[0][m * 2] || [];
+          const posB = wSubtreePositions[0][m * 2 + 1] || [];
+          lrPosList.push([...posA, ...posB]);
+        }
+      }
+    } else if (lr % 2 === 0) {
+      const winnersRoundIdx = lr / 2;
+      const wDropPos = wSubtreePositions[winnersRoundIdx] || [];
+      const prevMatches = losersRounds[lrIdx - 1].matches || [];
+      const prevPosList = lSubtreePositions[lrIdx - 1] || [];
+      const prevPosByTarget = new Map();
+      if (lr === 2 && r1FeedTargets.length === prevMatches.length) {
+        prevMatches.forEach((_, idx) => {
+          const targetIdx = Math.min(lrMatches.length - 1, Math.max(0, r1FeedTargets[idx] ?? idx));
+          prevPosByTarget.set(targetIdx, prevPosList[idx] || []);
+        });
+      } else {
+        prevMatches.forEach((_, idx) => {
+          prevPosByTarget.set(idx, prevPosList[idx] || []);
+        });
+      }
+
+      for (let m = 0; m < lrMatches.length; m++) {
+        const wIdx = lrMatches.length - 1 - m;
+        const posA = prevPosByTarget.get(m) || [];
+        const posB = wDropPos[wIdx] || [];
+        lrPosList.push([...posA, ...posB]);
+      }
+    } else {
+      const prevPosList = lSubtreePositions[lrIdx - 1] || [];
+      for (let m = 0; m < lrMatches.length; m++) {
+        const posA = prevPosList[m * 2] || [];
+        const posB = prevPosList[m * 2 + 1] || [];
+        lrPosList.push([...posA, ...posB]);
+      }
+    }
+
+    lSubtreePositions.push(lrPosList);
+  }
+
+  const stagesByKey = {};
+  const matchScheduleById = {};
+
+  function assignWavesForStage(stageKey, stageEntries) {
+    const sorted = [...stageEntries].sort((a, b) => {
+      if (a.isLosersBracket !== b.isLosersBracket) return a.isLosersBracket ? 1 : -1;
+      if (a.maxTeamPos !== b.maxTeamPos) return a.maxTeamPos - b.maxTeamPos;
+      if (a.minTeamPos !== b.minTeamPos) return a.minTeamPos - b.minTeamPos;
+      return a.originalOrder - b.originalOrder;
+    });
+
+    const wavesCount = Math.max(1, Math.ceil(sorted.length / totalRinksCount));
+    const matchWaveById = {};
+
+    sorted.forEach((entry, idx) => {
+      const waveIdx = Math.floor(idx / totalRinksCount);
+      const slotIdx = idx % totalRinksCount;
+      const chosenSlot = availableRinkSlots[slotIdx] || { green: 'A', rink: slotIdx + 1 };
+      matchWaveById[entry.matchId] = waveIdx;
+      matchScheduleById[entry.matchId] = {
+        stageKey,
+        waveIdx,
+        waveNumber: waveIdx + 1,
+        wavesCount,
+        green: chosenSlot.green,
+        rink: chosenSlot.rink
+      };
+    });
+
+    stagesByKey[stageKey] = { stageKey, wavesCount, matchWaveById };
+  }
+
+  function makeEntry(matchId, positions, isLosersBracket, originalOrder) {
+    const validPos = (positions || []).filter(p => typeof p === 'number' && p >= 0);
+    return {
+      matchId,
+      isLosersBracket,
+      maxTeamPos: validPos.length > 0 ? Math.max(...validPos) : 0,
+      minTeamPos: validPos.length > 0 ? Math.min(...validPos) : 0,
+      originalOrder
+    };
+  }
+
+  const stage1Entries = [];
+  winnersRounds[0].matches.forEach((m, idx) => {
+    if (!m.isByeMatch) {
+      stage1Entries.push(makeEntry(m.matchId, wSubtreePositions[0][idx], false, idx));
+    }
+  });
+  assignWavesForStage('W_1', stage1Entries);
+
+  for (let k = 2; k <= baseBracketRounds; k++) {
+    const entries = [];
+    let order = 0;
+    (winnersRounds[k - 1].matches || []).forEach((wm, idx) => {
+      if (!wm.isByeMatch) {
+        entries.push(makeEntry(wm.matchId, wSubtreePositions[k - 1][idx], false, order++));
+      }
+    });
+    if (!isSingleLife && (k - 1) <= losersRoundsCount) {
+      const lrIdx = k - 2;
+      (losersRounds[lrIdx].matches || []).forEach((lm, idx) => {
+        if (!lm.isByeMatch) {
+          entries.push(makeEntry(lm.matchId, lSubtreePositions[lrIdx][idx], true, order++));
+        }
+      });
+    }
+    assignWavesForStage(`S_${k}`, entries);
+  }
+
+  if (!isSingleLife) {
+    for (let lr = baseBracketRounds; lr <= losersRoundsCount; lr++) {
+      const lrIdx = lr - 1;
+      const entries = [];
+      let order = 0;
+      (losersRounds[lrIdx].matches || []).forEach((lm, idx) => {
+        if (!lm.isByeMatch) {
+          entries.push(makeEntry(lm.matchId, lSubtreePositions[lrIdx][idx], true, order++));
+        }
+      });
+      assignWavesForStage(`L_${lr}`, entries);
+    }
+  }
+
+  return {
+    seededSlots,
+    winnersRounds,
+    losersRounds,
+    r1FeedTargets,
+    losersRoundsCount,
+    stagesByKey,
+    matchScheduleById,
+    totalRinksCount
+  };
+}
+
+export function buildKnockoutBracketTeamScheduleMap(knockoutTeams, bracketSize, baseBracketRounds, lifeSys = 'singleLife', options = {}) {
+  const safeTeams = Array.isArray(knockoutTeams) ? knockoutTeams : [];
+  const {
+    seededSlots,
+    winnersRounds,
+    losersRounds,
+    r1FeedTargets,
+    losersRoundsCount,
+    stagesByKey,
+    matchScheduleById
+  } = computeKnockoutStageScheduleData(safeTeams, bracketSize, baseBracketRounds, lifeSys, options);
 
   const isSingleLife = (lifeSys === 'singleLife');
   const isWinningLoserFinal = (lifeSys === 'doubleLife');
   const isPlateDoubleLife = (lifeSys === 'doubleLifePlate');
   const keepBothLivesInFinal = (state.selectedFinalLives !== 'resetToOneLife');
+  const scorePrefix = options.scorePrefix || 'KO_SC_';
 
   const getWinnersRoundName = (r) => {
     if (r === baseBracketRounds) return isWinningLoserFinal ? 'Winners Final' : 'Grand Final';
@@ -932,7 +1268,6 @@ export function buildKnockoutBracketTeamScheduleMap(knockoutTeams, bracketSize, 
     return `Round ${r}`;
   };
 
-  const losersRoundsCount = baseBracketRounds <= 1 ? 1 : 2 * (baseBracketRounds - 1);
   const getLosersRoundName = (lr) => {
     if (lr === losersRoundsCount) {
       return isPlateDoubleLife ? 'Plate Final' : 'Life #2 Final';
@@ -940,114 +1275,237 @@ export function buildKnockoutBracketTeamScheduleMap(knockoutTeams, bracketSize, 
     return `Elimination R${lr}`;
   };
 
-  const extraFinalRounds = isWinningLoserFinal ? (keepBothLivesInFinal ? 2 : 1) : 0;
-  const totalScorecardRounds = isSingleLife
-    ? baseBracketRounds
-    : (baseBracketRounds + losersRoundsCount + extraFinalRounds);
-
-  const roundNames = [];
-  for (let r = 1; r <= totalScorecardRounds; r++) {
-    if (isSingleLife) {
-      roundNames.push(getWinnersRoundName(r));
-    } else {
-      roundNames.push(r === 1 ? getWinnersRoundName(1) : `${r}`);
+  const seedSlotIdxByLabel = new Map();
+  seededSlots.forEach((slot, sIdx) => {
+    if (slot && !slot.isBye && slot.label) {
+      seedSlotIdxByLabel.set(slot.label, sIdx);
     }
-  }
+  });
+
+  const realW1MatchIds = (winnersRounds[0]?.matches || [])
+    .filter(m => !m.isByeMatch)
+    .map(m => m.matchId);
 
   const teamRoundStatus = {};
-  knockoutTeams.forEach(t => {
+  safeTeams.forEach(t => {
     teamRoundStatus[t.label] = {};
   });
 
-  let currentMatchCount = bracketSize / 2;
-  for (let r = 0; r < baseBracketRounds; r++) {
-    const roundNum = r + 1;
-    const rName = getWinnersRoundName(roundNum);
-    for (let m = 0; m < currentMatchCount; m++) {
-      const matchId = `R${roundNum}-M${m + 1}`;
-      if (r === 0) {
-        const slotA = seededSlots[m * 2];
-        const slotB = seededSlots[m * 2 + 1];
-        if (!slotA.isBye && slotB.isBye) {
-          teamRoundStatus[slotA.label][roundNum] = { status: 'BYE', shortLabel: rName, detail: `${rName} (${matchId} Auto-Advance)` };
-        } else if (slotA.isBye && !slotB.isBye) {
-          teamRoundStatus[slotB.label][roundNum] = { status: 'BYE', shortLabel: rName, detail: `${rName} (${matchId} Auto-Advance)` };
-        } else if (!slotA.isBye && !slotB.isBye) {
-          teamRoundStatus[slotA.label][roundNum] = { status: matchId, shortLabel: rName, detail: `${rName} vs ${slotB.label}` };
-          teamRoundStatus[slotB.label][roundNum] = { status: matchId, shortLabel: rName, detail: `${rName} vs ${slotA.label}` };
-        }
+  if (isSingleLife) {
+    const roundNames = [];
+    for (let r = 1; r <= baseBracketRounds; r++) {
+      const stageKey = r === 1 ? 'W_1' : `S_${r}`;
+      const wavesCount = (stagesByKey[stageKey] && stagesByKey[stageKey].wavesCount) || 1;
+      const rName = getWinnersRoundName(r);
+      for (let w = 0; w < wavesCount; w++) {
+        roundNames.push(rName);
       }
     }
-    currentMatchCount /= 2;
-  }
+    const totalScorecardRounds = roundNames.length;
 
-  if (!isSingleLife) {
-    knockoutTeams.forEach(t => {
-      const storeKeyPrefix = `KO_SC_${t.label}`;
-      const teamStore = matchResultStore[storeKeyPrefix] || {};
+    safeTeams.forEach(t => {
+      const sIdx = seedSlotIdxByLabel.get(t.label) ?? 0;
+      let rowCursor = 1;
 
-      let bracketState = 'WINNERS';
-      let winnersRound = 1;
-      let losersRound = 0;
-      let hadLossBeforeFinal = false;
+      for (let r = 1; r <= baseBracketRounds; r++) {
+        const stageKey = r === 1 ? 'W_1' : `S_${r}`;
+        const stage = stagesByKey[stageKey] || { wavesCount: 1, matchWaveById: {} };
+        const wavesCount = stage.wavesCount || 1;
+        const mIdx = Math.floor(sIdx / (2 ** r));
+        const wm = winnersRounds[r - 1]?.matches?.[mIdx];
+        const rName = getWinnersRoundName(r);
+        const isR1Bye = !!(r === 1 && wm && wm.isByeMatch);
+        const matchInfo = wm && !isR1Bye ? matchScheduleById[wm.matchId] : null;
+        const teamWaveIdx = isR1Bye ? 0 : (stage.matchWaveById[wm?.matchId] ?? 0);
 
-      for (let m = 1; m <= totalScorecardRounds; m++) {
-        const existingInfo = teamRoundStatus[t.label][m] || {};
-        let resolvedLabel = m === 1 ? getWinnersRoundName(1) : `${m}`;
-
-        if (m === 1) resolvedLabel = getWinnersRoundName(1);
-        else if (bracketState === 'WINNERS') resolvedLabel = getWinnersRoundName(winnersRound);
-        else if (bracketState === 'LOSERS') resolvedLabel = getLosersRoundName(losersRound);
-        else if (bracketState === 'GRAND_FINAL') resolvedLabel = 'Grand Final';
-        else if (bracketState === 'GRAND_FINAL_REPLAY') resolvedLabel = 'If 1st Loss Final';
-        else if (bracketState === 'DONE') resolvedLabel = '--';
-
-        teamRoundStatus[t.label][m] = {
-          ...existingInfo,
-          resolvedRoundLabel: resolvedLabel
-        };
-
-        const outcome = (teamStore[m] && teamStore[m].outcome) || '';
-        const isAutoBye = (m === 1 && existingInfo.status === 'BYE');
-
-        if (bracketState === 'DONE') continue;
-
-        if (outcome === 'W' || isAutoBye) {
-          if (bracketState === 'WINNERS') {
-            if (winnersRound < baseBracketRounds) winnersRound += 1;
-            else if (isWinningLoserFinal) bracketState = 'GRAND_FINAL';
-            else bracketState = 'DONE';
-          } else if (bracketState === 'LOSERS') {
-            if (losersRound < losersRoundsCount) losersRound += 1;
-            else if (isWinningLoserFinal) bracketState = 'GRAND_FINAL';
-            else bracketState = 'DONE';
-          } else if (bracketState === 'GRAND_FINAL') {
-            if (hadLossBeforeFinal && keepBothLivesInFinal) bracketState = 'GRAND_FINAL_REPLAY';
-            else bracketState = 'DONE';
-          } else if (bracketState === 'GRAND_FINAL_REPLAY') {
-            bracketState = 'DONE';
+        for (let w = 0; w < wavesCount; w++) {
+          if (w === teamWaveIdx) {
+            teamRoundStatus[t.label][rowCursor] = {
+              status: isR1Bye ? 'BYE' : (wm ? wm.matchId : `R${r}-M${mIdx + 1}`),
+              shortLabel: rName,
+              resolvedRoundLabel: rName,
+              isWaveBye: false,
+              waveNumber: wavesCount > 1 ? (w + 1) : null,
+              totalStageWaves: wavesCount,
+              green: matchInfo ? matchInfo.green : null,
+              rink: matchInfo ? matchInfo.rink : null
+            };
+          } else {
+            teamRoundStatus[t.label][rowCursor] = {
+              status: 'WAVE_BYE',
+              shortLabel: 'WAVE BYE',
+              resolvedRoundLabel: 'WAVE BYE',
+              isWaveBye: true,
+              waveNumber: w + 1,
+              totalStageWaves: wavesCount
+            };
           }
-        } else if (outcome === 'L') {
-          if (bracketState === 'WINNERS') {
-            hadLossBeforeFinal = true;
-            bracketState = 'LOSERS';
-            losersRound = winnersRound === 1 ? 1 : Math.min(losersRoundsCount, 2 * (winnersRound - 1));
-          } else if (bracketState === 'GRAND_FINAL') {
-            if (!hadLossBeforeFinal && keepBothLivesInFinal) {
-              hadLossBeforeFinal = true;
-              bracketState = 'GRAND_FINAL_REPLAY';
-            } else {
-              bracketState = 'DONE';
-            }
-          } else if (bracketState === 'LOSERS' || bracketState === 'GRAND_FINAL_REPLAY') {
-            bracketState = 'DONE';
-          }
-        } else {
-          break;
+          rowCursor++;
         }
       }
     });
+
+    return { teamRoundStatus, roundNames, totalScorecardRounds };
   }
+
+  let extraWaveRows = 0;
+  Object.values(stagesByKey).forEach(st => {
+    extraWaveRows += Math.max(0, (st.wavesCount || 1) - 1);
+  });
+
+  const extraFinalRounds = isWinningLoserFinal ? (keepBothLivesInFinal ? 2 : 1) : 0;
+  const totalScorecardRounds = baseBracketRounds + losersRoundsCount + extraFinalRounds + extraWaveRows;
+
+  const roundNames = [];
+  for (let r = 1; r <= totalScorecardRounds; r++) {
+    roundNames.push(r === 1 ? getWinnersRoundName(1) : `${r}`);
+  }
+
+  safeTeams.forEach(t => {
+    const storeKeyPrefix = `${scorePrefix}${t.label}`;
+    const teamStore = matchResultStore[storeKeyPrefix] || {};
+    const sIdx = seedSlotIdxByLabel.get(t.label) ?? 0;
+
+    let bracketState = 'WINNERS';
+    let winnersRound = 1;
+    let losersRound = 0;
+    let losersMatchIdx = 0;
+    let hadLossBeforeFinal = false;
+    let rowCursor = 1;
+
+    while (rowCursor <= totalScorecardRounds) {
+      if (bracketState === 'DONE') {
+        teamRoundStatus[t.label][rowCursor] = {
+          resolvedRoundLabel: '--',
+          isWaveBye: false
+        };
+        rowCursor++;
+        continue;
+      }
+
+      let stageKey = 'GF';
+      let roundLabel = 'Grand Final';
+      let matchId = '';
+      let isAutoBye = false;
+
+      if (bracketState === 'WINNERS') {
+        stageKey = winnersRound === 1 ? 'W_1' : `S_${winnersRound}`;
+        roundLabel = getWinnersRoundName(winnersRound);
+        const mIdx = Math.floor(sIdx / (2 ** winnersRound));
+        const wm = winnersRounds[winnersRound - 1]?.matches?.[mIdx];
+        matchId = wm ? wm.matchId : `R${winnersRound}-M${mIdx + 1}`;
+        isAutoBye = !!(winnersRound === 1 && wm && wm.isByeMatch);
+      } else if (bracketState === 'LOSERS') {
+        stageKey = losersRound < baseBracketRounds ? `S_${losersRound + 1}` : `L_${losersRound}`;
+        roundLabel = getLosersRoundName(losersRound);
+        const lm = losersRounds[losersRound - 1]?.matches?.[losersMatchIdx];
+        matchId = lm ? lm.matchId : `LB-R${losersRound}-M${losersMatchIdx + 1}`;
+        isAutoBye = false;
+      } else if (bracketState === 'GRAND_FINAL') {
+        stageKey = 'GF';
+        roundLabel = 'Grand Final';
+        matchId = 'WIN-LOSER-FINAL';
+      } else if (bracketState === 'GRAND_FINAL_REPLAY') {
+        stageKey = 'GFR';
+        roundLabel = 'If 1st Loss Final';
+        matchId = 'WIN-LOSER-RESET';
+      }
+
+      const stage = stagesByKey[stageKey] || { wavesCount: 1, matchWaveById: {} };
+      const wavesCount = stage.wavesCount || 1;
+      const matchInfo = !isAutoBye && matchId ? matchScheduleById[matchId] : null;
+      const teamWaveIdx = (isAutoBye || stage.matchWaveById[matchId] === undefined) ? 0 : stage.matchWaveById[matchId];
+
+      let playRow = rowCursor;
+      for (let w = 0; w < wavesCount && rowCursor <= totalScorecardRounds; w++) {
+        if (w === teamWaveIdx) {
+          playRow = rowCursor;
+          teamRoundStatus[t.label][playRow] = {
+            status: isAutoBye ? 'BYE' : matchId,
+            shortLabel: roundLabel,
+            resolvedRoundLabel: roundLabel,
+            isWaveBye: false,
+            waveNumber: wavesCount > 1 ? (w + 1) : null,
+            totalStageWaves: wavesCount,
+            green: matchInfo ? matchInfo.green : null,
+            rink: matchInfo ? matchInfo.rink : null
+          };
+        } else {
+          teamRoundStatus[t.label][rowCursor] = {
+            status: 'WAVE_BYE',
+            shortLabel: 'WAVE BYE',
+            resolvedRoundLabel: 'WAVE BYE',
+            isWaveBye: true,
+            waveNumber: w + 1,
+            totalStageWaves: wavesCount
+          };
+        }
+        rowCursor++;
+      }
+
+      const outcome = (teamStore[playRow] && teamStore[playRow].outcome) || '';
+
+      if (outcome === 'W' || isAutoBye) {
+        if (bracketState === 'WINNERS') {
+          if (winnersRound < baseBracketRounds) winnersRound += 1;
+          else if (isWinningLoserFinal) bracketState = 'GRAND_FINAL';
+          else bracketState = 'DONE';
+        } else if (bracketState === 'LOSERS') {
+          if (losersRound < losersRoundsCount) {
+            const nextLr = losersRound + 1;
+            if (nextLr % 2 === 0) {
+              if (losersRound === 1 && r1FeedTargets.length > losersMatchIdx) {
+                losersMatchIdx = r1FeedTargets[losersMatchIdx] ?? losersMatchIdx;
+              }
+            } else {
+              losersMatchIdx = Math.floor(losersMatchIdx / 2);
+            }
+            losersRound = nextLr;
+          } else if (isWinningLoserFinal) {
+            bracketState = 'GRAND_FINAL';
+          } else {
+            bracketState = 'DONE';
+          }
+        } else if (bracketState === 'GRAND_FINAL') {
+          if (hadLossBeforeFinal && keepBothLivesInFinal) bracketState = 'GRAND_FINAL_REPLAY';
+          else bracketState = 'DONE';
+        } else if (bracketState === 'GRAND_FINAL_REPLAY') {
+          bracketState = 'DONE';
+        }
+      } else if (outcome === 'L') {
+        if (bracketState === 'WINNERS') {
+          hadLossBeforeFinal = true;
+          bracketState = 'LOSERS';
+          const wMatchIdx = Math.floor(sIdx / (2 ** winnersRound));
+          if (winnersRound === 1) {
+            const w1Matches = winnersRounds[0]?.matches || [];
+            if (realW1MatchIds.length > 0 && realW1MatchIds.length < w1Matches.length) {
+              const realIdx = Math.max(0, realW1MatchIds.indexOf(`R1-M${wMatchIdx + 1}`));
+              losersMatchIdx = Math.floor(realIdx / 2);
+            } else {
+              losersMatchIdx = Math.floor(wMatchIdx / 2);
+            }
+            losersRound = 1;
+          } else {
+            losersRound = Math.min(losersRoundsCount, 2 * (winnersRound - 1));
+            const targetRoundMatches = (losersRounds[losersRound - 1] && losersRounds[losersRound - 1].matches) || [];
+            losersMatchIdx = Math.max(0, Math.min(targetRoundMatches.length - 1, targetRoundMatches.length - 1 - wMatchIdx));
+          }
+        } else if (bracketState === 'GRAND_FINAL') {
+          if (!hadLossBeforeFinal && keepBothLivesInFinal) {
+            hadLossBeforeFinal = true;
+            bracketState = 'GRAND_FINAL_REPLAY';
+          } else {
+            bracketState = 'DONE';
+          }
+        } else if (bracketState === 'LOSERS' || bracketState === 'GRAND_FINAL_REPLAY') {
+          bracketState = 'DONE';
+        }
+      } else {
+        break;
+      }
+    }
+  });
 
   return { teamRoundStatus, roundNames, totalScorecardRounds };
 }
@@ -1072,45 +1530,7 @@ export function getMatchScoreRecord(matchId) {
   return modeScorecardStore[matchId] || { scoreA: '', scoreB: '', winner: '' };
 }
 
-export function calculateAdjustedSectionQualifyingSpots(totalTeamsCount, numSections, baseQualPerSection) {
-  const safeSections = Math.max(1, numSections);
-  const safeBaseQual = Math.max(1, baseQualPerSection);
-  const desiredTotal = safeSections * safeBaseQual;
 
-  if (totalTeamsCount <= 2) {
-    return {
-      targetTotalSpots: Math.min(totalTeamsCount, desiredTotal),
-      perSectionSpots: Array.from({ length: safeSections }, () => Math.min(1, totalTeamsCount))
-    };
-  }
-
-  const minBracketSpots = (
-    state.selectedTournamentFormat === 'sectionKnockout' &&
-    state.selectedLifeSystem !== 'singleLife' &&
-    totalTeamsCount >= 4
-  ) ? 4 : 2;
-
-  let targetTotalSpots = Math.max(minBracketSpots, desiredTotal);
-  if (targetTotalSpots > totalTeamsCount) {
-    targetTotalSpots = totalTeamsCount;
-  }
-
-  if (targetTotalSpots % 2 !== 0) {
-    if (targetTotalSpots + 1 <= totalTeamsCount) {
-      targetTotalSpots += 1;
-    } else {
-      targetTotalSpots = Math.max(minBracketSpots, targetTotalSpots - 1);
-    }
-  }
-
-  const baseSpots = Math.floor(targetTotalSpots / safeSections);
-  const remainderSpots = targetTotalSpots % safeSections;
-  const perSectionSpots = Array.from({ length: safeSections }, (_, idx) =>
-    baseSpots + (idx < remainderSpots ? 1 : 0)
-  );
-
-  return { targetTotalSpots, perSectionSpots };
-}
 
 export function getTeamSectionStats(teamLabel, sectionGames) {
   const storeKeyPrefix = `SEC_SC_${teamLabel}`;
@@ -1133,6 +1553,7 @@ export function getTeamSectionStats(teamLabel, sectionGames) {
   }
 
   (sectionGames || []).forEach((g, idx) => {
+    if (g && g.isWaveBye) return;
     const matchNum = idx + 1;
     const isByeGame = !!(g && g.isBye);
     const stored = (matchResultStore[storeKeyPrefix] && matchResultStore[storeKeyPrefix][matchNum]) || {};
@@ -1193,7 +1614,7 @@ export function getSectionPlayStandingsBySection() {
     }
 
     gamesA.forEach((g, idx) => {
-      if (!g || g.isBye || g.opponent !== labelB) return;
+      if (!g || g.isBye || g.isWaveBye || g.opponent !== labelB) return;
       const mNum = idx + 1;
       const recA = (matchResultStore[`SEC_SC_${labelA}`] && matchResultStore[`SEC_SC_${labelA}`][mNum]) || {};
       const recB = (matchResultStore[`SEC_SC_${labelB}`] && matchResultStore[`SEC_SC_${labelB}`][mNum]) || {};
@@ -1289,7 +1710,7 @@ export function getResolvedSectionQualifyingAllocations() {
       const games = (teamScheduleMap[entry.team.label] && teamScheduleMap[entry.team.label].games) || [];
       const storeKeyPrefix = `SEC_SC_${entry.team.label}`;
       games.forEach((g, idx) => {
-        if (!g || g.isBye) return;
+        if (!g || g.isBye || g.isWaveBye) return;
         const matchNum = idx + 1;
         const stored = (matchResultStore[storeKeyPrefix] && matchResultStore[storeKeyPrefix][matchNum]) || {};
         const hasOutcome = !!(stored.outcome && String(stored.outcome).trim() !== '');
@@ -1468,6 +1889,9 @@ export function resolveBracketAdvancingTeam(teamA, teamB, scoreRec) {
 
   if (realA && isBracketByeSlot(teamB)) return teamA;
   if (realB && isBracketByeSlot(teamA)) return teamB;
+  if (isBracketByeSlot(teamA) && isBracketByeSlot(teamB)) {
+    return { label: 'BYE', isBye: true };
+  }
 
   return null;
 }
@@ -1574,31 +1998,78 @@ export function computeKnockoutBracketLayout(roundCardHeights, cardWidth, option
   const cardCenters = [];
 
   const r0Heights = roundCardHeights[0] || [];
-  cardTops[0] = [];
-  cardBottoms[0] = [];
-  cardCenters[0] = [];
+  const r1Heights = roundCardHeights[1] || [];
+  const hasCompactedR1 = totalRounds >= 2 && r1Heights.length > r0Heights.length && r0Heights.length > 0;
+  let maxBottom = 0;
 
-  let cursorY = 0;
-  for (let m = 0; m < r0Heights.length; m++) {
-    const h = r0Heights[m] || 64;
-    cardTops[0][m] = cursorY;
-    cardBottoms[0][m] = cursorY + h;
-    cardCenters[0][m] = cursorY + h / 2;
-    cursorY += h + r1Gap;
+  if (hasCompactedR1) {
+    cardTops[1] = [];
+    cardBottoms[1] = [];
+    cardCenters[1] = [];
+    let cursorY = 0;
+    for (let m = 0; m < r1Heights.length; m++) {
+      const h = r1Heights[m] || 64;
+      cardTops[1][m] = cursorY;
+      cardBottoms[1][m] = cursorY + h;
+      cardCenters[1][m] = cursorY + h / 2;
+      cursorY += h + r1Gap;
+    }
+    maxBottom = Math.max(0, cursorY - r1Gap);
+
+    const targets = Array.isArray(options.r1FeedTargets) && options.r1FeedTargets.length === r0Heights.length
+      ? options.r1FeedTargets
+      : Array.from({ length: r0Heights.length }, (_, idx) => idx);
+
+    cardTops[0] = [];
+    cardBottoms[0] = [];
+    cardCenters[0] = [];
+    for (let m = 0; m < r0Heights.length; m++) {
+      const h = r0Heights[m] || 64;
+      const targetIdx = Math.min(r1Heights.length - 1, Math.max(0, targets[m] ?? m));
+      let top = (cardCenters[1][targetIdx] ?? 0) - h / 2;
+      if (m > 0) {
+        const minTop = cardBottoms[0][m - 1] + r1Gap;
+        if (top < minTop) top = minTop;
+      }
+      cardTops[0][m] = top;
+      cardBottoms[0][m] = top + h;
+      cardCenters[0][m] = top + h / 2;
+      maxBottom = Math.max(maxBottom, top + h);
+    }
+  } else {
+    cardTops[0] = [];
+    cardBottoms[0] = [];
+    cardCenters[0] = [];
+
+    let cursorY = 0;
+    for (let m = 0; m < r0Heights.length; m++) {
+      const h = r0Heights[m] || 64;
+      cardTops[0][m] = cursorY;
+      cardBottoms[0][m] = cursorY + h;
+      cardCenters[0][m] = cursorY + h / 2;
+      cursorY += h + r1Gap;
+    }
+    maxBottom = Math.max(0, cursorY - r1Gap);
   }
-  let maxBottom = Math.max(0, cursorY - r1Gap);
 
-  for (let rIdx = 1; rIdx < totalRounds; rIdx++) {
+  for (let rIdx = hasCompactedR1 ? 2 : 1; rIdx < totalRounds; rIdx++) {
+    const prevHeights = roundCardHeights[rIdx - 1] || [];
     const heights = roundCardHeights[rIdx] || [];
+    const isOneToOne = heights.length === prevHeights.length;
     cardTops[rIdx] = [];
     cardBottoms[rIdx] = [];
     cardCenters[rIdx] = [];
 
     for (let m = 0; m < heights.length; m++) {
       const h = heights[m] || 64;
-      const upperCenter = cardCenters[rIdx - 1][m * 2] ?? 0;
-      const lowerCenter = cardCenters[rIdx - 1][m * 2 + 1] ?? upperCenter;
-      const desiredCenter = (upperCenter + lowerCenter) / 2;
+      let desiredCenter = 0;
+      if (isOneToOne) {
+        desiredCenter = cardCenters[rIdx - 1][m] ?? 0;
+      } else {
+        const upperCenter = cardCenters[rIdx - 1][m * 2] ?? 0;
+        const lowerCenter = cardCenters[rIdx - 1][m * 2 + 1] ?? upperCenter;
+        desiredCenter = (upperCenter + lowerCenter) / 2;
+      }
       let top = desiredCenter - h / 2;
       if (m > 0) {
         const minTop = cardBottoms[rIdx][m - 1] + 4;
@@ -1617,23 +2088,27 @@ export function computeKnockoutBracketLayout(roundCardHeights, cardWidth, option
   for (let rIdx = 1; rIdx < totalRounds; rIdx++) {
     const roundNum = rIdx + 1;
     const isWinnerCol = hasWinnerColumn && rIdx === totalRounds - 1;
-    const isEligibleRound = !isWinnerCol && (roundNum >= matchRoundCount - 2);
+    const prevMatchCount = (roundCardHeights[rIdx - 1] || []).length;
     const matchCount = (roundCardHeights[rIdx] || []).length;
+    const isHalving = matchCount < prevMatchCount;
+    const isEligibleRound = !isWinnerCol && isHalving && (options.allowAllHalvingTuck ? rIdx >= 1 : (roundNum >= matchRoundCount - 2));
 
-    let allCardsFitVertically = matchCount > 0;
-    for (let m = 0; m < matchCount; m++) {
-      const upperBottom = cardBottoms[rIdx - 1][m * 2];
-      const lowerTop = cardTops[rIdx - 1][m * 2 + 1];
-      const myTop = cardTops[rIdx][m];
-      const myBottom = cardBottoms[rIdx][m];
-      if (
-        upperBottom === undefined ||
-        lowerTop === undefined ||
-        myTop < upperBottom + minVertClearance ||
-        myBottom > lowerTop - minVertClearance
-      ) {
-        allCardsFitVertically = false;
-        break;
+    let allCardsFitVertically = matchCount > 0 && isEligibleRound;
+    if (allCardsFitVertically) {
+      for (let m = 0; m < matchCount; m++) {
+        const upperBottom = cardBottoms[rIdx - 1][m * 2];
+        const lowerTop = cardTops[rIdx - 1][m * 2 + 1];
+        const myTop = cardTops[rIdx][m];
+        const myBottom = cardBottoms[rIdx][m];
+        if (
+          upperBottom === undefined ||
+          lowerTop === undefined ||
+          myTop < upperBottom + minVertClearance ||
+          myBottom > lowerTop - minVertClearance
+        ) {
+          allCardsFitVertically = false;
+          break;
+        }
       }
     }
 
@@ -1675,15 +2150,59 @@ export function computeKnockoutBracketLayout(roundCardHeights, cardWidth, option
   for (let rIdx = 1; rIdx < totalRounds; rIdx++) {
     const prevMatchCount = (roundCardHeights[rIdx - 1] || []).length;
     const matchCount = (roundCardHeights[rIdx] || []).length;
+    const isOneToOne = (matchCount === prevMatchCount);
     const fRight = colLefts[rIdx - 1] + cardWidth;
     const tLeft = colLefts[rIdx];
     const tRight = tLeft + cardWidth;
     const isTucked = colTucked[rIdx];
 
+    if (rIdx === 1 && matchCount > prevMatchCount) {
+      const targets = Array.isArray(options.r1FeedTargets) && options.r1FeedTargets.length === prevMatchCount
+        ? options.r1FeedTargets
+        : Array.from({ length: prevMatchCount }, (_, idx) => idx);
+      const midX = Math.round((fRight + tLeft) / 2);
+      for (let i = 0; i < prevMatchCount; i++) {
+        const targetMatch = Math.min(matchCount - 1, Math.max(0, targets[i] ?? i));
+        const fCenterY = Math.round(headerZoneHeight + cardCenters[0][i]);
+        const tCenterY = Math.round(headerZoneHeight + cardCenters[1][targetMatch]);
+        connectors.push({
+          fromRound: 0,
+          fromMatch: i,
+          toRound: 1,
+          toMatch: targetMatch,
+          slotSide: 'A',
+          x1: fRight,
+          y1: fCenterY,
+          x2: tLeft,
+          y2: tCenterY,
+          pathD: `M ${fRight} ${fCenterY} H ${midX} V ${tCenterY} H ${tLeft}`
+        });
+      }
+      continue;
+    }
+
     for (let m = 0; m < matchCount; m++) {
       const tTop = headerZoneHeight + cardTops[rIdx][m];
       const tBottom = headerZoneHeight + cardBottoms[rIdx][m];
       const tCenterY = Math.round(headerZoneHeight + cardCenters[rIdx][m]);
+
+      if (isOneToOne) {
+        const fCenterY = Math.round(headerZoneHeight + cardCenters[rIdx - 1][m]);
+        const midX = Math.round((fRight + tLeft) / 2);
+        connectors.push({
+          fromRound: rIdx - 1,
+          fromMatch: m,
+          toRound: rIdx,
+          toMatch: m,
+          slotSide: 'A',
+          x1: fRight,
+          y1: fCenterY,
+          x2: tLeft,
+          y2: tCenterY,
+          pathD: `M ${fRight} ${fCenterY} H ${midX} V ${tCenterY} H ${tLeft}`
+        });
+        continue;
+      }
 
       const hasFeeder1 = m * 2 < prevMatchCount;
       const hasFeeder2 = m * 2 + 1 < prevMatchCount;
@@ -1785,5 +2304,183 @@ export function formatBracketSkipName(rawName) {
     .map(word => word.charAt(0).toUpperCase() + word.slice(1))
     .join(' ');
 }
+
+export function buildDoubleEliminationLosersRounds(winnersRounds, getScoreRecFn, isPlateDoubleLife = false) {
+  const totalWinnersRounds = Array.isArray(winnersRounds) ? winnersRounds.length : 0;
+  if (totalWinnersRounds < 2) {
+    return { losersRounds: [], losersChampion: null, r1FeedTargets: [] };
+  }
+
+  const getScoreRec = typeof getScoreRecFn === 'function'
+    ? getScoreRecFn
+    : (() => ({ scoreA: '', scoreB: '', winner: '' }));
+
+  const losersRoundsCount = 2 * (totalWinnersRounds - 1);
+  const losersRounds = [];
+  let r1FeedTargets = [];
+
+  const getLosersRoundTitle = (lr) => {
+    if (lr === losersRoundsCount) {
+      return isPlateDoubleLife ? 'Plate Final' : 'Losers Final';
+    }
+    if (lr === losersRoundsCount - 1) {
+      return isPlateDoubleLife ? 'Plate Semi' : 'Losers Semi';
+    }
+    return isPlateDoubleLife ? `Plate R${lr}` : `Losers R${lr}`;
+  };
+
+  for (let lr = 1; lr <= losersRoundsCount; lr++) {
+    const roundMatches = [];
+
+    if (lr === 1) {
+      const w1Matches = (winnersRounds[0] && winnersRounds[0].matches) ? winnersRounds[0].matches : [];
+      const realW1Matches = w1Matches.filter(m => m && !m.isByeMatch);
+      const w2Count = (winnersRounds[1] && winnersRounds[1].matches)
+        ? winnersRounds[1].matches.length
+        : Math.floor(w1Matches.length / 2);
+
+      if (realW1Matches.length > 0 && realW1Matches.length < w1Matches.length) {
+        // Pair actual non-BYE Round 1 losers against each other so they get a real match in LB-R1
+        const pairCount = Math.ceil(realW1Matches.length / 2);
+        for (let m = 0; m < pairCount; m++) {
+          const wmA = realW1Matches[m * 2];
+          const wmB = realW1Matches[m * 2 + 1] || null;
+          const matchId = `LB-R1-M${m + 1}`;
+          const teamA = resolveBracketLosingTeam(wmA.teamA, wmA.teamB, getScoreRec(wmA.matchId));
+          const teamB = wmB
+            ? resolveBracketLosingTeam(wmB.teamA, wmB.teamB, getScoreRec(wmB.matchId))
+            : { label: 'BYE', isBye: true };
+          const isByeMatch = !wmB || isBracketByeSlot(teamA) || isBracketByeSlot(teamB);
+          const winnerTeam = resolveBracketAdvancingTeam(teamA, teamB, getScoreRec(matchId));
+
+          roundMatches.push({
+            matchId,
+            teamA,
+            teamB,
+            placeholderA: `Loser ${wmA.matchId}`,
+            placeholderB: wmB ? `Loser ${wmB.matchId}` : 'BYE',
+            isByeMatch,
+            winnerTeam
+          });
+        }
+        r1FeedTargets = Array.from({ length: pairCount }, (_, idx) => (
+          pairCount >= w2Count ? idx : Math.floor((idx * w2Count) / pairCount)
+        ));
+      } else {
+        const pairCount = Math.floor(w1Matches.length / 2);
+        for (let m = 0; m < pairCount; m++) {
+          const wmA = w1Matches[m * 2];
+          const wmB = w1Matches[m * 2 + 1];
+          const matchId = `LB-R1-M${m + 1}`;
+          const teamA = wmA.isByeMatch
+            ? { label: 'BYE', isBye: true }
+            : resolveBracketLosingTeam(wmA.teamA, wmA.teamB, getScoreRec(wmA.matchId));
+          const teamB = wmB.isByeMatch
+            ? { label: 'BYE', isBye: true }
+            : resolveBracketLosingTeam(wmB.teamA, wmB.teamB, getScoreRec(wmB.matchId));
+          const isByeMatch = isBracketByeSlot(teamA) || isBracketByeSlot(teamB);
+          const winnerTeam = resolveBracketAdvancingTeam(teamA, teamB, getScoreRec(matchId));
+
+          roundMatches.push({
+            matchId,
+            teamA,
+            teamB,
+            placeholderA: wmA.isByeMatch ? 'BYE' : `Loser ${wmA.matchId}`,
+            placeholderB: wmB.isByeMatch ? 'BYE' : `Loser ${wmB.matchId}`,
+            isByeMatch,
+            winnerTeam
+          });
+        }
+        r1FeedTargets = Array.from({ length: pairCount }, (_, idx) => idx);
+      }
+    } else if (lr % 2 === 0) {
+      const prevMatches = losersRounds[lr - 2].matches;
+      const winnersRoundIdx = lr / 2;
+      const wDropMatches = (winnersRounds[winnersRoundIdx] && winnersRounds[winnersRoundIdx].matches)
+        ? winnersRounds[winnersRoundIdx].matches
+        : [];
+      const count = Math.max(prevMatches.length, wDropMatches.length);
+
+      const prevFeederByTarget = new Map();
+      if (lr === 2 && r1FeedTargets.length === prevMatches.length) {
+        prevMatches.forEach((pm, idx) => {
+          const targetIdx = Math.min(count - 1, Math.max(0, r1FeedTargets[idx] ?? idx));
+          prevFeederByTarget.set(targetIdx, pm);
+        });
+      } else {
+        prevMatches.forEach((pm, idx) => {
+          prevFeederByTarget.set(idx, pm);
+        });
+      }
+
+      for (let m = 0; m < count; m++) {
+        const prevM = prevFeederByTarget.get(m) || null;
+        const wIdx = count - 1 - m;
+        const wMatch = wDropMatches[wIdx];
+        const matchId = `LB-R${lr}-M${m + 1}`;
+
+        const teamA = prevM ? prevM.winnerTeam : { label: 'BYE', isBye: true };
+        const placeholderA = prevM ? `Winner ${prevM.matchId}` : 'BYE';
+        let teamB = null;
+        let placeholderB = 'BYE';
+        if (wMatch) {
+          teamB = wMatch.isByeMatch
+            ? { label: 'BYE', isBye: true }
+            : resolveBracketLosingTeam(wMatch.teamA, wMatch.teamB, getScoreRec(wMatch.matchId));
+          placeholderB = wMatch.isByeMatch ? 'BYE' : `Loser ${wMatch.matchId}`;
+        } else {
+          teamB = { label: 'BYE', isBye: true };
+        }
+
+        const isByeMatch = isBracketByeSlot(teamA) || isBracketByeSlot(teamB);
+        const winnerTeam = resolveBracketAdvancingTeam(teamA, teamB, getScoreRec(matchId));
+
+        roundMatches.push({
+          matchId,
+          teamA,
+          teamB,
+          placeholderA,
+          placeholderB,
+          isByeMatch,
+          winnerTeam
+        });
+      }
+    } else {
+      const prevMatches = losersRounds[lr - 2].matches;
+      const pairCount = Math.floor(prevMatches.length / 2);
+      for (let m = 0; m < pairCount; m++) {
+        const pmA = prevMatches[m * 2];
+        const pmB = prevMatches[m * 2 + 1];
+        const matchId = `LB-R${lr}-M${m + 1}`;
+
+        const teamA = pmA ? pmA.winnerTeam : null;
+        const teamB = pmB ? pmB.winnerTeam : null;
+        const isByeMatch = isBracketByeSlot(teamA) || isBracketByeSlot(teamB);
+        const winnerTeam = resolveBracketAdvancingTeam(teamA, teamB, getScoreRec(matchId));
+
+        roundMatches.push({
+          matchId,
+          teamA,
+          teamB,
+          placeholderA: pmA ? `Winner ${pmA.matchId}` : 'TBD',
+          placeholderB: pmB ? `Winner ${pmB.matchId}` : 'TBD',
+          isByeMatch,
+          winnerTeam
+        });
+      }
+    }
+
+    losersRounds.push({
+      roundNum: lr,
+      title: getLosersRoundTitle(lr),
+      matches: roundMatches
+    });
+  }
+
+  const finalRound = losersRounds[losersRounds.length - 1];
+  const losersChampion = (finalRound && finalRound.matches[0]) ? finalRound.matches[0].winnerTeam : null;
+  return { losersRounds, losersChampion, r1FeedTargets };
+}
+
 
 

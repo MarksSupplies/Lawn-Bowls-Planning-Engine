@@ -34,7 +34,7 @@
           <div class="flex items-center space-x-2">
             <h1 class="text-xl font-extrabold tracking-tight">Lawn Bowls Tournament Engine</h1>
             <span class="bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-bold px-2 py-0.5 rounded-md tracking-wide uppercase">
-              V199
+              V200
             </span>
           </div>
           <p class="text-xs text-emerald-200/80">Equal Team Bowls &amp; Capped Bowler Engine (Max 4 Bowls/Player)</p>
@@ -152,12 +152,15 @@
               <option value="threeBowlTriples" selected>3 Bowl Triples (3v3)</option>
               <option value="fours">2 Bowl Fours (4v4)</option>
             </select>
-            <div id="bestFitBadge" class="hidden p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-900 flex items-center justify-between">
-              <span class="flex items-center space-x-1">
-                <i class="ph-bold ph-check-circle text-emerald-600"></i>
-                <span id="bestFitText">--</span>
-              </span>
-              <span class="text-[10px] text-emerald-700 font-bold bg-emerald-100 px-1.5 py-0.5 rounded">Override Available</span>
+            <div id="bestFitBadge" class="hidden p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-900 flex flex-col space-y-1">
+              <div class="flex items-center justify-between gap-1">
+                <span class="flex items-center space-x-1">
+                  <i class="ph-bold ph-check-circle text-emerald-600"></i>
+                  <span id="bestFitText">--</span>
+                </span>
+                <span class="text-[10px] text-emerald-700 font-bold bg-emerald-100 px-1.5 py-0.5 rounded">Override Available</span>
+              </div>
+              <p id="bestFitReasonText" class="text-[10.5px] font-medium text-emerald-800/90 leading-snug"></p>
             </div>
           </div>
 
@@ -285,7 +288,6 @@
             </div>
             <select id="sectionSizeSelect" onchange="onSectionSizeChange()" disabled class="w-full bg-slate-200/70 border border-slate-300 text-slate-400 font-medium rounded-xl p-2.5 text-xs outline-none cursor-not-allowed opacity-60">
               <option value="bestMatch" selected>Best Match (creates a fairer number of qualifiers)</option>
-              <option value="1">1</option>
               <option value="2">2</option>
               <option value="3">3</option>
               <option value="4">4</option>
@@ -481,6 +483,9 @@
             <button id="viewPostSectionBracketBtn" type="button" onclick="setScheduleView('postSectionBracket')" class="px-3 py-1 rounded-lg text-xs font-bold transition text-slate-600 hover:text-slate-900">
               <i class="ph-bold ph-trophy"></i> Post Section Play Knockout Brackets
             </button>
+            <button id="viewPostSectionScorecardBtn" type="button" onclick="setScheduleView('postSectionScorecard')" class="px-3 py-1 rounded-lg text-xs font-bold transition text-slate-600 hover:text-slate-900">
+              <i class="ph-bold ph-clipboard-text"></i> Post Section Scorecard
+            </button>
             <button id="viewTieBreakResultsBtn" type="button" onclick="setScheduleView('tieBreakResults')" class="px-3 py-1 rounded-lg text-xs font-bold transition bg-orange-100 text-orange-800 border border-orange-300 hover:bg-orange-200">
               Tie Break Results
             </button>
@@ -544,12 +549,37 @@
             </button>
           </div>
         </div>
-        <!-- Top Native Horizontal Scrollbar Above Round Headers -->
-        <div id="bracketTopScrollbar" class="overflow-x-auto" onscroll="syncBracketScroll('top')">
+        <!-- Winners Bracket Section Label (shown in Double Life) -->
+        <div id="winnersBracketSectionHeader" class="hidden flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200">
+          <div class="flex items-center space-x-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
+            <span id="winnersBracketLabelText" class="text-xs sm:text-sm font-extrabold text-emerald-950 uppercase tracking-wide">Winners Bracket</span>
+          </div>
+          <span id="winnersBracketSubtext" class="text-[11px] font-semibold text-emerald-800">Undefeated Path</span>
+        </div>
+        <!-- Top Native Horizontal Scrollbar Above Winners Round Headers -->
+        <div id="bracketTopScrollbar" class="overflow-x-auto" onscroll="syncBracketScroll('top', 'winners')">
           <div id="bracketTopScrollbarInner" class="h-2.5"></div>
         </div>
-        <div id="bracketTreeContent" class="overflow-x-auto pb-1" onscroll="syncBracketScroll('bottom')">
-          <!-- Dynamic Bracket Trees Rendered Here -->
+        <div id="bracketTreeContent" class="overflow-x-auto pb-1" onscroll="syncBracketScroll('bottom', 'winners')">
+          <!-- Dynamic Winners Bracket Tree Rendered Here -->
+        </div>
+
+        <!-- Separate Losers / Plate Bracket Tree Below Winners Tree (Double Life) -->
+        <div id="losersBracketSection" class="hidden border-t-2 border-dashed border-indigo-200 pt-3 mt-2 space-y-1.5">
+          <div id="losersBracketSectionHeader" class="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200">
+            <div class="flex items-center space-x-2">
+              <span class="w-2.5 h-2.5 rounded-full bg-indigo-600"></span>
+              <span id="losersBracketLabelText" class="text-xs sm:text-sm font-extrabold text-indigo-950 uppercase tracking-wide">Losers Bracket</span>
+            </div>
+            <span id="losersBracketSubtext" class="text-[11px] font-semibold text-indigo-800">2nd-Chance Elimination • Winner Returns to Grand Final</span>
+          </div>
+          <div id="losersTopScrollbar" class="overflow-x-auto" onscroll="syncBracketScroll('top', 'losers')">
+            <div id="losersTopScrollbarInner" class="h-2.5"></div>
+          </div>
+          <div id="losersTreeContent" class="overflow-x-auto pb-1" onscroll="syncBracketScroll('bottom', 'losers')">
+            <!-- Dynamic Losers Bracket Tree Rendered Here -->
+          </div>
         </div>
       </div>
 
@@ -710,7 +740,7 @@
   <!-- Footer -->
   <footer class="bg-white border-t border-slate-200 py-4 mt-8 safe-bottom-bar">
     <div class="max-w-6xl mx-auto px-4 text-center text-xs text-slate-500">
-      Lawn Bowls Tournament Planner Engine &bull; Version V199 &bull; Auto-Save &amp; Preset File Engine Active
+      Lawn Bowls Tournament Planner Engine &bull; Version V200 &bull; Auto-Save &amp; Preset File Engine Active
     </div>
   </footer>
 

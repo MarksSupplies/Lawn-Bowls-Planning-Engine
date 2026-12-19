@@ -27,6 +27,7 @@ import {
 } from "../state/store.js";
 import {
   isSectionPlayByeGame,
+  isSectionPlayWaveByeGame,
   getMatchScoreRecord,
   computeUpdatedBracketMatchResult
 } from "../engine/schedule.js";
@@ -112,6 +113,7 @@ export const appStateActions = {
     updateUI();
   },
   setMatchResult(teamLabel, matchNum, val) {
+    if (isSectionPlayWaveByeGame(teamLabel, matchNum)) return;
     if (!matchResultStore[teamLabel]) matchResultStore[teamLabel] = {};
     if (!matchResultStore[teamLabel][matchNum]) {
       matchResultStore[teamLabel][matchNum] = { outcome: '', ends: '', ptsFor: '', ptsAgainst: '' };
@@ -122,6 +124,7 @@ export const appStateActions = {
     updateUI();
   },
   setScoreMetric(teamLabel, matchNum, field, val) {
+    if (isSectionPlayWaveByeGame(teamLabel, matchNum)) return;
     if (isSectionPlayByeGame(teamLabel, matchNum)) {
       if (!matchResultStore[teamLabel]) matchResultStore[teamLabel] = {};
       matchResultStore[teamLabel][matchNum] = { outcome: 'W', ends: '0', ptsFor: '0', ptsAgainst: '0' };
@@ -298,9 +301,6 @@ export const appStateActions = {
     saveAppStateToLocalStorage();
   },
   setBalancingMode(mode) {
-    if (state.selectedTournamentFormat === 'sectionKnockout' && mode === 'optimizeTeamNumbers') {
-      return;
-    }
     state.balancingMode = mode;
     syncBalancingModeUI();
     updateUI();
@@ -490,7 +490,7 @@ export async function exportFullTournamentJSON() {
     const normalized = normalizeLoadedState(rawSnapshot);
     const payload = {
       appName: 'Lawn Bowls Tournament Planner Engine',
-      version: 199,
+      version: 200,
       exportDate: new Date().toISOString(),
       state: normalized ? normalized.state : state,
       priorityGreens: normalized ? normalized.priorityGreens : priorityGreens,
