@@ -1021,7 +1021,7 @@ test('generateSectionPlayScheduleData schedules wave byes from the last team bac
     ['Team E', 'Team F', 'Team G', 'Team H'].forEach((label) => {
       const firstRow = teamScheduleMap[label].games[0];
       assert.equal(firstRow.isWaveBye, true);
-      assert.equal(firstRow.opponent, 'WAVE BYE');
+      assert.equal(firstRow.opponent, 'RINK BYE');
       assert.equal(firstRow.gameNum, null);
     });
 
@@ -1083,7 +1083,7 @@ test('computeKnockoutStageScheduleData and buildKnockoutBracketTeamScheduleMap a
     const singleLifeMap = buildKnockoutBracketTeamScheduleMap(eightTeams, 8, 3, 'singleLife', { availableRinksCount: 2 });
     assert.equal(singleLifeMap.totalScorecardRounds, 4); // 2 waves R1 + 1 Semi + 1 Final
     assert.equal(singleLifeMap.teamRoundStatus['Team 8'][1].isWaveBye, true);
-    assert.equal(singleLifeMap.teamRoundStatus['Team 8'][1].shortLabel, 'WAVE BYE');
+    assert.equal(singleLifeMap.teamRoundStatus['Team 8'][1].shortLabel, 'RINK BYE');
     assert.equal(singleLifeMap.teamRoundStatus['Team 8'][2].isWaveBye, false);
     assert.equal(singleLifeMap.teamRoundStatus['Team 8'][2].waveNumber, 2);
 
@@ -1107,7 +1107,7 @@ test('computeKnockoutStageScheduleData and buildKnockoutBracketTeamScheduleMap a
     const doubleLifeMap = buildKnockoutBracketTeamScheduleMap(twelveTeams, 16, 4, 'doubleLife', { availableRinksCount: 4 });
     assert.equal(doubleLifeMap.teamRoundStatus['Team 5'][1].isWaveBye, false);
     assert.equal(doubleLifeMap.teamRoundStatus['Team 5'][2].isWaveBye, true);
-    assert.equal(doubleLifeMap.teamRoundStatus['Team 5'][2].shortLabel, 'WAVE BYE');
+    assert.equal(doubleLifeMap.teamRoundStatus['Team 5'][2].shortLabel, 'RINK BYE');
     assert.equal(doubleLifeMap.teamRoundStatus['Team 5'][3].isWaveBye, false);
     assert.equal(doubleLifeMap.teamRoundStatus['Team 5'][3].resolvedRoundLabel, 'Elimination R1');
     assert.equal(doubleLifeMap.teamRoundStatus['Team 5'][3].waveNumber, 2);

@@ -702,7 +702,9 @@ export function buildTeamScorecardHTML(teamLabel, customMatchCount = null) {
     const roundFixtures = (state.schedule || [])[matchNum - 1] || [];
     const fixture = roundFixtures.find(f => f.teamA?.label === teamLabel || f.teamB?.label === teamLabel);
     if (fixture) {
-      rinkDisplay = fixture.isBye ? 'BYE' : `${fixture.greenNumber}${fixture.rinkNumber}`;
+      rinkDisplay = fixture.isBye
+        ? (isRoundRobinScorecard && fixture.isRinkShortageBye ? 'RINK BYE' : 'BYE')
+        : `${fixture.greenNumber}${fixture.rinkNumber}`;
     }
 
     const matchData = (matchResultStore[teamLabel] && matchResultStore[teamLabel][matchNum]) || { outcome: '', ends: '', ptsFor: '', ptsAgainst: '' };
@@ -1177,7 +1179,7 @@ export function buildSectionPlayTeamScorecardHTML(teamLabel, teamGames) {
     const isRowDisabled = isByeGame || isWaveBye;
     const greenRinkDisplay = (isByeGame || isWaveBye) ? 'BYE' : (gameInfo ? `${gameInfo.green}${gameInfo.rink}` : '--');
     const oppositionDisplay = isWaveBye
-      ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-extrabold text-[9px] sm:text-[10px]">WAVE BYE</span>'
+      ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-extrabold text-[9px] sm:text-[10px]">RINK BYE</span>'
       : (isByeGame ? 'BYE' : (gameInfo && gameInfo.opponent ? `${gameInfo.opponent}` : '--'));
 
     const storedMatchData = (matchResultStore[storeKeyPrefix] && matchResultStore[storeKeyPrefix][m]) || { outcome: '', ends: '', ptsFor: '', ptsAgainst: '' };
@@ -1438,7 +1440,7 @@ export function buildKnockoutBracketTeamScorecardHTML(teamLabel, totalRounds, te
       ? `<div class="text-[8px] font-bold text-slate-500 leading-tight mt-0.5">Wave ${roundInfo.waveNumber}${roundInfo.green && roundInfo.rink ? ` • ${roundInfo.green}${roundInfo.rink}` : ''}</div>`
       : '';
     const slotDisplay = isWaveBye
-      ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-extrabold text-[9px] sm:text-[10px] whitespace-nowrap">WAVE BYE</span>'
+      ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-extrabold text-[9px] sm:text-[10px] whitespace-nowrap">RINK BYE</span>'
       : `<div>${slotLabelText}</div>${waveSubHTML}`;
 
     const matchData = (matchResultStore[storeKeyPrefix] && matchResultStore[storeKeyPrefix][m]) || { outcome: '', ends: '', ptsFor: '', ptsAgainst: '' };

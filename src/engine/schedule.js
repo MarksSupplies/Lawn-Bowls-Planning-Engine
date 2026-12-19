@@ -956,7 +956,7 @@ export function generateSectionPlayScheduleData(options = {}) {
           gameNum: null,
           green: 'BYE',
           rink: 'WAVE',
-          opponent: 'WAVE BYE',
+          opponent: 'RINK BYE',
           isBye: false,
           isWaveBye: true
         });
@@ -1333,8 +1333,8 @@ export function buildKnockoutBracketTeamScheduleMap(knockoutTeams, bracketSize, 
           } else {
             teamRoundStatus[t.label][rowCursor] = {
               status: 'WAVE_BYE',
-              shortLabel: 'WAVE BYE',
-              resolvedRoundLabel: 'WAVE BYE',
+              shortLabel: 'RINK BYE',
+              resolvedRoundLabel: 'RINK BYE',
               isWaveBye: true,
               waveNumber: w + 1,
               totalStageWaves: wavesCount
@@ -1433,8 +1433,8 @@ export function buildKnockoutBracketTeamScheduleMap(knockoutTeams, bracketSize, 
         } else {
           teamRoundStatus[t.label][rowCursor] = {
             status: 'WAVE_BYE',
-            shortLabel: 'WAVE BYE',
-            resolvedRoundLabel: 'WAVE BYE',
+            shortLabel: 'RINK BYE',
+            resolvedRoundLabel: 'RINK BYE',
             isWaveBye: true,
             waveNumber: w + 1,
             totalStageWaves: wavesCount
